@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 const pages = [
   ["/", "parcel-tracker"], ["/chat", "Ask RHD about repoguardian-sample/parcel-tracker"], ["/issues", "Issues"], ["/pull-requests", "Pull requests"], ["/releases", "Releases"], ["/architecture", "Code"],
-  ["/brief", "Weekly brief"], ["/fixes", "Fixes"], ["/review-queue", "Approvals"], ["/audit-log", "Audit log"], ["/repositories", "Repositories"], ["/settings", "Settings"]
+  ["/brief", "Weekly brief"], ["/history", "History"], ["/fixes", "Fixes"], ["/review-queue", "Approvals"], ["/audit-log", "Audit log"], ["/repositories", "Repositories"], ["/settings", "Settings"]
 ] as const;
 
 for (const theme of ["light", "dark"] as const) {
@@ -28,7 +28,7 @@ for (const theme of ["light", "dark"] as const) {
 test("text has enough contrast in both themes", async ({ page }) => {
   for (const theme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: theme });
-    for (const path of ["/", "/issues", "/releases", "/settings"]) {
+    for (const path of ["/", "/issues", "/releases", "/history", "/history?report=current", "/settings"]) {
       await page.goto(path);
       await expect(page.locator("main").getByRole("status", { name: "Loading" })).toHaveCount(0);
       const weak = await page.evaluate(() => {

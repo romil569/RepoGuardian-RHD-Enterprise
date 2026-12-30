@@ -68,14 +68,20 @@ export function Sources({ answer, active }: { answer: Answer | null; active: num
   return (
     <div className="p-3">
       <p className="px-2 pb-2 text-[13px] text-muted">{count(answer.sources.length, "source")} for “{answer.answer.slice(0, 60)}{answer.answer.length > 60 ? "…" : ""}”</p>
-      <ol className="space-y-1">
-        {answer.sources.map((source) => (
-          <li key={source.id} data-source={source.id} aria-current={active === source.id ? "true" : undefined} className={cx("flex gap-2.5 rounded-lg p-2", active === source.id && "bg-accent-soft")}>
-            <span className="mt-0.5 flex h-5 min-w-5 items-center justify-center rounded bg-sunken text-xs font-medium tabular-nums text-muted">{source.id}</span>
-            <div className="min-w-0"><Outside href={source.source_url} className={cx("break-words", source.file_path && "path")}>{sourceName(source)}</Outside><p className="text-xs text-muted">{words(source.source_type)}{source.start_line && source.end_line ? `, lines ${source.start_line} to ${source.end_line}` : ""}</p>{source.snippet && <p className={cx("mt-1 line-clamp-4 break-words text-[12.5px] text-muted", source.file_path && "font-mono")}>{source.snippet}</p>}</div>
-          </li>
-        ))}
-      </ol>
+      <SourceList sources={answer.sources} active={active} />
     </div>
+  );
+}
+
+export function SourceList({ sources, active = null }: { sources: Source[]; active?: number | null }) {
+  return (
+    <ol className="space-y-1">
+      {sources.map((source) => (
+        <li key={source.id} data-source={source.id} aria-current={active === source.id ? "true" : undefined} className={cx("flex gap-2.5 rounded-lg p-2", active === source.id && "bg-accent-soft")}>
+          <span className="mt-0.5 flex h-5 min-w-5 items-center justify-center rounded bg-sunken text-xs font-medium tabular-nums text-muted">{source.id}</span>
+          <div className="min-w-0"><Outside href={source.source_url} className={cx("break-words", source.file_path && "path")}>{sourceName(source)}</Outside><p className="text-xs text-muted">{words(source.source_type)}{source.start_line && source.end_line ? `, lines ${source.start_line} to ${source.end_line}` : ""}</p>{source.snippet && <p className={cx("mt-1 line-clamp-4 break-words text-[12.5px] text-muted", source.file_path && "font-mono")}>{source.snippet}</p>}</div>
+        </li>
+      ))}
+    </ol>
   );
 }

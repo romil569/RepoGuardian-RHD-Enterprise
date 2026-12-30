@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { API } from "./setup";
 
 /** Every page while it loads, when the server fails, and when a repository has nothing in it. */
-const DATA_PAGES = ["/", "/issues", "/pull-requests", "/releases", "/architecture", "/brief", "/fixes", "/review-queue", "/audit-log", "/settings"];
+const DATA_PAGES = ["/", "/issues", "/pull-requests", "/releases", "/architecture", "/brief", "/history", "/fixes", "/review-queue", "/audit-log", "/settings"];
 const cors = { "Access-Control-Allow-Origin": "*" };
 const isData = (url: URL) => url.origin === API && !["/api/repositories", "/api/v5/notifications", "/api/v5/conversations"].includes(url.pathname) && url.pathname.startsWith("/api/");
 

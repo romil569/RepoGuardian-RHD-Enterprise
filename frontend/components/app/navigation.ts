@@ -1,4 +1,4 @@
-import { BookOpenText, Boxes, CircleDot, ClipboardCheck, FolderGit2, GitPullRequest, LayoutDashboard, MessageSquareText, Rocket, ScrollText, Settings, Wrench, type LucideIcon } from "lucide-react";
+import { BookOpenText, Boxes, CircleDot, ClipboardCheck, FolderGit2, History, GitPullRequest, LayoutDashboard, MessageSquareText, Rocket, ScrollText, Settings, Wrench, type LucideIcon } from "lucide-react";
 
 export type NavItem = { href: string; label: string; icon: LucideIcon; about: string };
 
@@ -18,6 +18,7 @@ export const NAVIGATION: { title: string; items: NavItem[] }[] = [
   {
     title: "Workspace",
     items: [
+      { href: "/history", label: "History", icon: History, about: "Saved, exported and imported reports" },
       { href: "/fixes", label: "Fixes", icon: Wrench, about: "Findings sent to HDR" },
       { href: "/review-queue", label: "Approvals", icon: ClipboardCheck, about: "Actions waiting for your decision" },
       { href: "/audit-log", label: "Audit log", icon: ScrollText, about: "Everything RepoGuardian did" },

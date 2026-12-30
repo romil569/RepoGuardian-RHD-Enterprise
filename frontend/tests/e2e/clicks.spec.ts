@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 
 /** Clicks every control on every page and reports the ones that do nothing or cause an error. */
-const PAGES = ["/", "/chat", "/chat?q=Investigate%20issue%20%239", "/issues", "/issues?issue=9", "/pull-requests", "/releases", "/architecture", "/brief", "/fixes", "/review-queue", "/audit-log", "/repositories", "/settings"];
+const PAGES = ["/", "/chat", "/chat?q=Investigate%20issue%20%239", "/issues", "/issues?issue=9", "/pull-requests", "/releases", "/architecture", "/brief", "/history", "/history?report=current", "/fixes", "/review-queue", "/audit-log", "/repositories", "/settings"];
 const CONTROLS = "button, a[href], select, summary, input, textarea, [role=button], [role=tab], [role=option], [tabindex='0']";
 const IRREVERSIBLE = /^(Remove|Delete|Remove repository|Delete conversation|Copied)$/;
 
@@ -53,6 +53,8 @@ async function operate(page: Page, target: Locator, control: Control) {
   const onPopup = (popup: Page) => effects.push(`tab ${popup.url()}`);
   const onDownload = () => effects.push("download");
   const onRequest = (request: { url(): string; resourceType(): string }) => request.resourceType() === "fetch" && effects.push("request");
+  const onChooser = () => effects.push("file chooser");
+  page.on("filechooser", onChooser);
   page.on("popup", onPopup).on("download", onDownload).on("request", onRequest);
   if (control.tag === "select") {
     const values = await target.locator("option").evaluateAll((items) => items.map((item) => (item as HTMLOptionElement).value));
@@ -65,6 +67,7 @@ async function operate(page: Page, target: Locator, control: Control) {
   else await target.click({ timeout: 4000 });
   for (let attempt = 0; attempt < 15 && !effects.length && (await state(page)) === before; attempt += 1) await page.waitForTimeout(60);
   if ((await state(page)) !== before) effects.push("page changed");
+  page.off("filechooser", onChooser);
   page.off("popup", onPopup).off("download", onDownload).off("request", onRequest);
   return effects;
 }

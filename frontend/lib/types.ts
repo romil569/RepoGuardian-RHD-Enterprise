@@ -150,7 +150,19 @@ export type Graph = { nodes: { id: string; label: string; detail: string; role: 
 export type Artifact = { id: string; title: string; artifact_type: string; mermaid: string; svg: string; graph: Graph | null; generated_at: string; commit_sha: string | null; grounding: string };
 export type Architecture = { status: string; artifacts: Artifact[]; cycles: string[][]; most_imported: { path: string; imported_by: number }[]; largest_files: { path: string; lines: number }[] };
 
-export type Source = { id: number; source_type: string; source_id: number | null; github_number: number | null; title: string; source_url: string | null; file_path: string | null; start_line: number | null; end_line: number | null; snippet: string | null };
+export type Source = { id: number; source_type: string; source_id: number | null; github_number: number | null; title: string; source_url: string | null; file_path: string | null; start_line: number | null; end_line?: number | null; snippet?: string | null };
+export type ReportLabel = "fact" | "interpretation" | "hypothesis" | "unknown";
+export type ReportStatement = { id: string; label: ReportLabel; text: string; sources: number[] };
+export type Report = {
+  repository: { full_name: string; url: string; private: boolean };
+  created_at: string;
+  counts: Record<ReportLabel | "possible" | "left_out", number>;
+  left_out: { reason: string; count: number }[];
+  sections: { key: string; title: string; note: string | null; statements: ReportStatement[]; not_listed: number }[];
+  sources: Source[];
+  recommendations: { text: string; because: string }[];
+};
+export type SavedReport = { id: string; repository_id: number | null; full_name: string; origin: "scan" | "import"; created_at: string; counts: Report["counts"]; first: string | null };
 export type Statement = { text: string; sources: number[] };
 export type Answer = {
   intent: string;

@@ -1,15 +1,16 @@
 "use client";
 
-import { ArrowRight, Download, GitCommitHorizontal, GitMerge, GitPullRequest, CircleDot, Rocket, RefreshCw, Send, type LucideIcon } from "lucide-react";
+import { ArrowRight, Download, FileText, GitCommitHorizontal, GitMerge, GitPullRequest, CircleDot, Rocket, RefreshCw, Send, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ConnectForm, ReadOnlyNote } from "@/components/app/connect";
+import { LabelBadge } from "@/components/app/evidence-panel";
 import { Loaded, Page, WithRepository } from "@/components/app/page";
 import { useApp } from "@/components/app/provider";
 import { WeeklyActivity } from "@/components/charts/weekly-activity";
 import { HdrCard } from "@/components/repo/fixes";
-import { Badge, Button, Card, cx, Failure, Loading, Outside, PageHeader } from "@/components/ui";
+import { Badge, Button, buttonClass, Card, cx, Failure, Loading, Outside, PageHeader } from "@/components/ui";
 import { downloadFrom } from "@/lib/api";
 import { ago, words } from "@/lib/format";
 import type { Health, Repo, Review } from "@/lib/types";
@@ -59,7 +60,7 @@ function Overview({ repository }: { repository: Repo }) {
       <PageHeader
         title={repository.name}
         description={<>{repository.description && <span className="block">{repository.description}</span>}<span className="text-[13px]"><Outside href={repository.html_url}>{repository.full_name}</Outside>, {words(repository.access_mode).toLowerCase()}, analyzed {ago(repository.last_synced_at)}</span></>}
-        actions={<><Button icon={Download} onClick={() => attempt(downloadFrom(`/api/repositories/${repository.id}/report.md`, "report.md"))}>Download report</Button><Button icon={RefreshCw} busy={running} onClick={() => attempt(analyze(repository.full_name))}>Refresh</Button></>}
+        actions={<><Link href="/history?report=current" className={buttonClass()}><FileText aria-hidden className="h-4 w-4" />Full report</Link><Button icon={Download} onClick={() => attempt(downloadFrom(`/api/repositories/${repository.id}/report.md`, "report.md"))}>Download report</Button><Button icon={RefreshCw} busy={running} onClick={() => attempt(analyze(repository.full_name))}>Refresh</Button></>}
       />
       {error && <div className="mb-6"><Failure error={error} /></div>}
       {limited.length > 0 && <p className="mb-6 rounded-xl bg-info-soft px-4 py-2.5 text-info">{openMissing ? "Not everything that is open was read, so the numbers below are too low." : "Everything that is open was read."} The history is cut to stay within the sync limits: {limited.join(", ")}.</p>}
@@ -104,7 +105,7 @@ function AskBox() {
 function Priorities({ review }: { review: Review }) {
   const plan = review.recommended_action_plan;
   return (
-    <Card title="Do this first" action={<Link href="/issues" className="text-[13px] text-accent hover:underline">All issues</Link>}>
+    <Card title={<>Do this first <LabelBadge label="interpretation" /></>} action={<Link href="/issues" className="text-[13px] text-accent hover:underline">All issues</Link>}>
       {plan.length === 0 && <p className="px-5 pb-5 pt-1 text-muted">Nothing in the synced issues and pull requests stands out as urgent.</p>}
       <ol className="divide-y">
         {plan.slice(0, 5).map((item) => {
