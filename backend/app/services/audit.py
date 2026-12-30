@@ -33,6 +33,8 @@ ALLOWED_AUDIT_EVENTS = {
     "HDR_MODE_CHANGED",
     "HDR_HANDOFF_CREATED",
     "HDR_HANDOFF_FAILED",
+    "REPORT_IMPORTED",
+    "REPORT_DELETED",
 }
 
 SENSITIVE_WORDS = {"token", "secret", "password", "api_key", "authorization", "cookie"}

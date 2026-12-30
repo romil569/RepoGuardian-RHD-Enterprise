@@ -19,7 +19,7 @@ from app.api.routes.investigations import router as investigations_router
 from app.api.routes.intelligence_v4 import router as intelligence_v4_router
 from app.api.routes.jobs import router as jobs_router
 from app.api.routes.platform import router as platform_router
-from app.api.routes.repositories import router as repositories_router
+from app.api.routes.repositories import reports_router, router as repositories_router
 from app.api.routes.rhd import router as rhd_router
 from app.api.routes.settings import router as settings_router
 from app.api.routes.system import router as system_router
@@ -36,6 +36,7 @@ from app.services.scheduler import scheduler
 _expensive_paths = ("/sync", "/onboard", "/query", "/investigate", "/analyze", "/connect", "/agent-mesh/run", "/evaluation/run")
 MAX_BODY_BYTES = 1_000_000
 MAX_WEBHOOK_BYTES = 5_000_000
+MAX_REPORT_BYTES = 5_000_000
 # Reachable without the access token: liveness checks, and webhooks, which carry their own signature.
 _open_paths = ("/health", "/readiness", "/api/github/webhook")
 SECURITY_HEADERS = {
@@ -122,7 +123,9 @@ def create_app() -> FastAPI:
     async def guard(request: Request, call_next):
         if _from_another_site(request, allowed_origins):
             return JSONResponse(status_code=403, content={"detail": "Requests from other websites are not accepted", "code": "FOREIGN_ORIGIN"})
-        if await _body_too_large(request, MAX_WEBHOOK_BYTES if request.url.path.startswith("/api/github/webhook") else MAX_BODY_BYTES):
+        path = request.url.path
+        limit = MAX_WEBHOOK_BYTES if path.startswith("/api/github/webhook") else MAX_REPORT_BYTES if path == "/api/reports/import" else MAX_BODY_BYTES
+        if await _body_too_large(request, limit):
             return JSONResponse(status_code=413, content={"detail": "The request is too large"})
         if not _authorized(request):
             return JSONResponse(status_code=401, content={"detail": "This API needs an access token", "code": "ACCESS_TOKEN_REQUIRED"}, headers={"WWW-Authenticate": "Bearer"})
@@ -149,6 +152,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(system_router, prefix="/api/system", tags=["system"])
     app.include_router(repositories_router)
+    app.include_router(reports_router)
     app.include_router(hdr_router)
     app.include_router(rhd_router)
     app.include_router(platform_router)

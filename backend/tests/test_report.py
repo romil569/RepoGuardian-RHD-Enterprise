@@ -1,0 +1,169 @@
+"""The report: labels, sources, hidden secrets, history, export and import."""
+
+from __future__ import annotations
+
+import copy
+import time
+from datetime import UTC, datetime
+
+import pytest
+import sqlalchemy as sa
+
+from app.db.models import Issue, SavedReport
+from app.evaluation.sample import FULL_NAME
+from app.services import report as reports
+from app.services.report import SCHEMA, build_report
+
+LABELS = {"fact", "interpretation", "hypothesis", "unknown"}
+
+
+def analyze(api):
+    started = api.post("/api/v5/repositories/analyze", json={"repository": FULL_NAME}).json()
+    for _ in range(100):
+        job = api.get(f"/api/v5/jobs/{started['job_id']}").json()
+        if job["status"] in {"COMPLETED", "FAILED"}:
+            assert job["status"] == "COMPLETED", job["error"]
+            return started["repository"]["id"]
+        time.sleep(0.1)
+    raise AssertionError("the analysis did not finish")
+
+
+def statements(report):
+    return [row for part in report["sections"] for row in part["statements"]]
+
+
+def test_every_statement_has_a_label_and_a_source_that_exists(sample):
+    db, repo_id = sample
+    report = build_report(db, repo_id)
+    rows, known = statements(report), {source["id"] for source in report["sources"]}
+    assert len(rows) > 15 and {row["label"] for row in rows} == LABELS
+    assert all(row["sources"] and set(row["sources"]) <= known for row in rows if row["label"] != "unknown")
+    assert all(str(source["source_url"]).startswith("https://github.com/") for source in report["sources"])
+    assert len({row["id"] for row in rows}) == len(rows)
+    assert reports.missing_sources(db, repo_id, report) == []
+    assert report["counts"]["possible"] == sum(row["label"] in reports.POSSIBLE for row in rows)
+    assert {item["because"] for item in report["recommendations"]} <= {row["id"] for row in rows}
+
+
+def test_judgments_are_never_called_facts(sample):
+    db, repo_id = sample
+    for row in statements(build_report(db, repo_id)):
+        if any(phrase in row["text"] for phrase in ("priority:", " risk:", "seems to", "may be", "may describe", "looks sensitive")):
+            assert row["label"] in reports.POSSIBLE, row
+
+
+def test_a_secret_in_a_title_is_hidden(sample):
+    db, repo_id = sample
+    secret = "ghp_" + "c" * 36
+    for issue in db.query(Issue).filter_by(repository_id=repo_id, state="OPEN"):
+        issue.title = f"{secret} {issue.title}"
+        issue.last_synced_at = datetime.now(UTC)  # as a new sync does, so that the triage is made again
+    db.commit()
+    report = build_report(db, repo_id)
+    assert "[REDACTED_SECRET]" in str(report)
+    assert secret not in str(report) and secret not in reports.to_markdown(report)
+
+
+def test_each_analysis_is_kept_and_can_be_reopened(api):
+    repo_id = analyze(api)
+    analyze(api)
+    history = api.get("/api/reports").json()
+    assert history["total"] == 2 and {item["origin"] for item in history["items"]} == {"scan"}
+    first = history["items"][1]
+    before = api.get(f"/api/reports/{first['id']}").json()["report"]
+    with api.factory() as db:
+        for issue in db.query(Issue):
+            issue.title = "changed later"
+            issue.last_synced_at = datetime.now(UTC)
+        db.commit()
+    assert api.get(f"/api/reports/{first['id']}").json()["report"] == before
+    assert "changed later" in str(api.get(f"/api/repositories/{repo_id}/report").json())
+    assert api.delete(f"/api/reports/{first['id']}").status_code == 200
+    assert api.get(f"/api/reports/{first['id']}").status_code == 404
+
+
+def test_an_exported_report_can_be_imported(api):
+    repo_id = analyze(api)
+    saved = api.get("/api/reports").json()["items"][0]
+    exported = api.get(f"/api/reports/{saved['id']}/export")
+    assert ".json" in exported.headers["content-disposition"]
+    imported = api.post("/api/reports/import", json=exported.json())
+    assert imported.status_code == 200 and imported.json()["origin"] == "import" and imported.json()["repository_id"] is None
+    opened = api.get(f"/api/reports/{imported.json()['id']}").json()["report"]
+    assert [row["text"] for row in statements(opened)] == [row["text"] for row in statements(exported.json())]
+    assert opened["counts"] == exported.json()["counts"]
+    # Removing the repository removes its own reports. The imported file is a separate thing.
+    assert api.delete(f"/api/repositories/{repo_id}").status_code == 200
+    assert [item["origin"] for item in api.get("/api/reports").json()["items"]] == ["import"]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda data: data.pop("schema"), "not a RepoGuardian report"),
+        (lambda data: data.update(schema="repoguardian-report/9"), "different version"),
+        (lambda data: data["sections"][0]["statements"][0].update(label="proven"), "damaged"),
+        (lambda data: data["sections"][0]["statements"][0].update(sources=[99999]), "damaged"),
+        (lambda data: data["sections"][0]["statements"][0].update(text="x" * 5000), "damaged"),
+        (lambda data: data["sections"].append(data["sections"][0]), "damaged"),
+        (lambda data: data["repository"].update(full_name="../../etc"), "damaged"),
+        (lambda data: data.update(created_at="yesterday"), "date"),
+    ],
+)
+def test_a_bad_file_is_refused_with_a_reason(api, change, message):
+    analyze(api)
+    saved = api.get("/api/reports").json()["items"][0]
+    data = copy.deepcopy(api.get(f"/api/reports/{saved['id']}/export").json())
+    change(data)
+    answer = api.post("/api/reports/import", json=data)
+    assert answer.status_code == 422 and message in answer.json()["detail"]
+    assert api.get("/api/reports").json()["total"] == 1
+
+
+def test_an_imported_file_cannot_bring_links_secrets_or_counts_of_its_own(api):
+    analyze(api)
+    saved = api.get("/api/reports").json()["items"][0]
+    data = api.get(f"/api/reports/{saved['id']}/export").json()
+    secret = "ghp_" + "d" * 36
+    urls = ["javascript:alert(1)", "https://evil.example/x", f"https://github.com/{FULL_NAME}-evil/issues/1", f"https://github.com/{FULL_NAME}@evil.example/"]
+    for source, url in zip(data["sources"], urls, strict=False):
+        source["source_url"] = url
+    data["counts"]["fact"] = 10_000
+    data["sections"][0]["statements"][0]["text"] = f"<img src=x onerror=alert(1)> {secret}"
+    row = api.post("/api/reports/import", json=data).json()
+    report = api.get(f"/api/reports/{row['id']}").json()["report"]
+    assert [source["source_url"] for source in report["sources"][:4]] == [None] * 4
+    assert secret not in str(report) and report["counts"]["fact"] < 100
+    text = api.get(f"/api/reports/{row['id']}/export", params={"format": "md"}).text
+    assert "<img" not in text and "javascript:" not in text and secret not in text
+
+
+def test_only_the_import_accepts_a_larger_body(api):
+    assert api.post("/api/reports/import", json={"schema": "x" * 1_500_000}).status_code == 422
+    assert api.post("/api/reports/import", json={"schema": "x" * 5_500_000}).status_code == 413
+    assert api.post("/api/rhd/query", json={"question": "x" * 1_500_000}).status_code == 413
+
+
+def test_the_migration_runs_on_a_new_and_on_an_existing_table(tmp_path, monkeypatch):
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from importlib import util
+    from pathlib import Path
+
+    path = Path(__file__).parents[1] / "alembic/versions/0011_reports_and_hdr.py"
+    spec = util.spec_from_file_location("migration_0011", path)
+    migration = util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'x.db'}")
+    with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
+        connection.execute(sa.text("CREATE TABLE repositories (id INTEGER PRIMARY KEY)"))
+        migration.upgrade()
+        migration.upgrade()
+        columns = {item["name"] for item in sa.inspect(connection).get_columns("saved_reports")}
+        assert columns == {column.name for column in SavedReport.__table__.columns}
+        migration.downgrade()
+        assert "saved_reports" not in sa.inspect(connection).get_table_names()
+
+
+def test_the_schema_name_is_stable():
+    assert SCHEMA == "repoguardian-report/1"  # files that people exported depend on it

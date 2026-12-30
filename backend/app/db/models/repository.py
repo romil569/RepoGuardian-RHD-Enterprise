@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import relationship
@@ -45,3 +46,16 @@ class HdrPreference(Base):
     repository_id: Mapped[int] = mapped_column(ForeignKey("repositories.id"), primary_key=True)
     mode: Mapped[str] = mapped_column(String(32))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class SavedReport(Base):
+    """One finished report, exactly as it was. Imported ones belong to no repository here."""
+
+    __tablename__ = "saved_reports"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    repository_id: Mapped[int | None] = mapped_column(ForeignKey("repositories.id"), nullable=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(511), index=True)
+    origin: Mapped[str] = mapped_column(String(16))
+    content: Mapped[dict[str, Any]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)

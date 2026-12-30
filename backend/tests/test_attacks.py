@@ -1,6 +1,8 @@
 """Attempts to get around the access, approval and privacy rules."""
 
+import re
 import threading
+from datetime import UTC, datetime
 
 import pytest
 
@@ -194,9 +196,11 @@ def test_a_hostile_title_stays_text_in_the_report(api, analyzed):
     db = api.factory()
     for issue in db.query(Issue).filter_by(state="OPEN"):
         issue.title = "Crash](https://evil.example) <img src=x onerror=alert(1)> ![x](https://evil.example/p.png)"
+        issue.last_synced_at = datetime.now(UTC)  # as a new sync does, so that the triage is made again
     db.commit()
     report = api.get(f"/api/repositories/{analyzed[0]}/report.md").text
-    assert "<img" not in report and "](https://evil" not in report
+    assert "evil.example" in report
+    assert "<img" not in report and not re.search(r"(?<!\\)\]\(https://evil", report)
 
 
 def test_refreshing_keeps_the_code_index_and_repeated_webhooks_share_one_job(api, monkeypatch):

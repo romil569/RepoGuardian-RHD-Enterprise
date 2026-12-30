@@ -75,7 +75,7 @@ def test_short_retry_after_is_respected_then_the_request_succeeds():
 
 def test_exhausted_rate_limit_is_not_reported_as_a_login_problem():
     service = Scripted(error(403, x_ratelimit_remaining="0", x_ratelimit_reset="1767225600"))
-    with pytest.raises(github.GitHubRateLimitError, match="resets at 00:00 UTC"):
+    with pytest.raises(github.GitHubRateLimitError, match="Try again in about 1 minute\\."):
         service.get_repository("o/r")
     assert service.waits == []
 

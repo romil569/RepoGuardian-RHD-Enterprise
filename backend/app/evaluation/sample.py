@@ -411,7 +411,7 @@ class SampleGitHub(GitHubRestService):
     def _request(self, path: str, timeout: int = 30) -> Any:
         status, payload = self.api.get(path)
         if status != 200:
-            raise GitHubNotFoundError("Repository not found, or it is private and the signed-in GitHub account cannot see it")
+            raise GitHubNotFoundError("This repository was not found. Check the spelling. If it is private, sign in with an account that can see it: gh auth login")
         return payload
 
     def get_archive(self, full_name: str, ref: str, max_bytes: int) -> bytes | None:

@@ -1,4 +1,4 @@
-"""Recent activity, the exportable report, and removal of one repository's local data."""
+"""Recent activity, and removal of one repository's local data."""
 
 from __future__ import annotations
 
@@ -10,10 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.db import models
 from app.db.models import AuditLogEvent, Commit, ConversationMessage, Investigation, Issue, PublicSession, PullRequest, Release, Repository, RHDAgentRun, RHDAgentRunStep
-from app.services.assessments import maintenance_review, release_readiness
 from app.services.hdr_handoff import remove_files
 from app.services.issue_analysis import as_utc
-from app.services.rhd import full_repository_review
 
 
 def recent_activity(db: Session, repository_id: int, limit: int = 20) -> list[dict[str, object]]:
@@ -36,62 +34,6 @@ def recent_activity(db: Session, repository_id: int, limit: int = 20) -> list[di
     collect(Release, Release.published_at, "release", lambda row: {"title": row.name or row.tag, "number": None, "author": None})
     collect(Commit, Commit.committed_at, "commit", lambda row: {"title": (row.message or row.sha).splitlines()[0][:160], "number": None, "author": row.author})
     return sorted(rows, key=lambda row: row["at"], reverse=True)[:limit]
-
-
-def _escape(text: object) -> str:
-    """Repository text is quoted into the report, so its Markdown must not take effect."""
-    value = " ".join(str(text).split())
-    for character in "\\`*_[]<>|#!":
-        value = value.replace(character, f"\\{character}")
-    return value
-
-
-def _link(item: dict[str, Any]) -> str:
-    number = item.get("github_number")
-    label = f"#{number} {item.get('title')}" if number else str(item.get("title"))
-    url = item.get("source_url") or item.get("url")
-    return f"[{_escape(label)}]({url})" if str(url or "").startswith("https://") else _escape(label)
-
-
-def markdown_report(db: Session, repository_id: int, now: datetime) -> str:
-    review = full_repository_review(db, repository_id)
-    readiness = release_readiness(db, repository_id)
-    maintenance = maintenance_review(db, repository_id)
-    repo, health = review["repository"], review["health"]
-    score = f"{health['overall_score']}/100" if health["overall_score"] is not None else "not scored"
-    lines = [
-        f"# RepoGuardian report: {repo['full_name']}",
-        "",
-        f"Created {now:%Y-%m-%d %H:%M} UTC from data synced {repo['last_synced_at'] or 'never'}. Written by fixed rules, not a language model. Check the linked sources before acting.",
-        "",
-        "## Health",
-        "",
-        f"{str(health['health_state']).replace('_', ' ').capitalize()} ({score})",
-        "",
-        *[f"- {key.replace('_', ' ').capitalize()}: {value}/100. {health['dimension_info'][key]}." for key, value in health["dimension_scores"].items()],
-        "",
-        "## What to do first",
-        "",
-        *([f"{index}. {_link(item['evidence'][0])}: {item['priority'].lower()} priority, {_escape(item['reason'])}. {item['recommended_human_action']}" for index, item in enumerate(review["recommended_action_plan"], start=1)] or ["Nothing urgent was found."]),
-        "",
-        "## Release checklist",
-        "",
-        f"{readiness['state'].replace('_', ' ').capitalize()}. {readiness['summary']}",
-        "",
-        "| Check | Result | Detail |",
-        "| --- | --- | --- |",
-        *[f"| {check['name']} | {str(check['status']).lower()} | {_escape(check['summary'])} |" for check in readiness["checks"]],
-        "",
-        "## Maintenance",
-        "",
-        *([f"- **{_escape(item['title'])}** ({item['severity'].lower()}). {_escape(item['detail'])} {item['recommended_action']}" for item in maintenance["findings"]] or ["No findings."]),
-        "",
-        "## Limits of this report",
-        "",
-        *[f"- {item}" for item in dict.fromkeys([*readiness["limitations"], *maintenance["limitations"]])],
-        "",
-    ]
-    return "\n".join(lines)
 
 
 def delete_conversation(db: Session, session: PublicSession) -> None:

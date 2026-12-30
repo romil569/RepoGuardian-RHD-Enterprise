@@ -198,7 +198,7 @@ class GitHubRestService:
                 wait = self._raise_or_wait(exc, attempt)
             except (URLError, TimeoutError, ConnectionError) as exc:
                 if attempt >= settings.github_max_retries:
-                    raise GitHubNetworkError("Could not reach GitHub. Check the network connection and try again.") from exc
+                    raise GitHubNetworkError("Could not reach GitHub. Check the internet connection and try again.") from exc
                 wait = 0.5 * 2**attempt
             except json.JSONDecodeError as exc:
                 raise GitHubServiceError("GitHub returned a malformed response") from exc
@@ -215,15 +215,16 @@ class GitHubRestService:
             if wait is not None and wait <= settings.github_max_wait_seconds and attempt < settings.github_max_retries:
                 return wait
             reset = _header(exc.headers, "x-ratelimit-reset")
-            when = f" It resets at {datetime.fromtimestamp(int(reset), UTC):%H:%M} UTC." if reset and reset.isdigit() else ""
+            minutes = max(1, round((int(reset) - time.time()) / 60)) if reset and reset.isdigit() else 0
+            when = f" Try again in about {minutes} minute{'s' if minutes != 1 else ''}." if minutes else " Try again later."
             hint = "" if self._token() else " Signing in with the GitHub CLI (gh auth login) raises the limit from 60 to 5,000 requests an hour."
-            raise GitHubRateLimitError(f"GitHub rate limit reached.{when}{hint}") from exc
+            raise GitHubRateLimitError(f"GitHub's request limit is used up.{when}{hint}") from exc
         if code == 401:
             raise GitHubAuthenticationError("GitHub rejected the configured credentials. Sign in again with: gh auth login") from exc
         if code in {403, 451}:
             raise GitHubAuthenticationError("GitHub denied access to this resource. The signed-in account may not have permission.") from exc
         if code == 404:
-            raise GitHubNotFoundError("Repository not found, or it is private and the signed-in GitHub account cannot see it") from exc
+            raise GitHubNotFoundError("This repository was not found. Check the spelling. If it is private, sign in with an account that can see it: gh auth login") from exc
         if code == 410:
             raise GitHubFeatureDisabledError("This feature is turned off in the repository's GitHub settings") from exc
         if code == 409:

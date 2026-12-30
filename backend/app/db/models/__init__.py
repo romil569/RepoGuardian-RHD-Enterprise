@@ -1,4 +1,4 @@
-from app.db.models.repository import HdrPreference, Repository
+from app.db.models.repository import HdrPreference, Repository, SavedReport
 from app.db.models.intelligence import (
     AgentExecutionStep,
     ActionRecommendation,
@@ -63,4 +63,5 @@ __all__ = [
     "RepositoryEvent",
     "RepositoryGraphEdge",
     "RepositoryGraphNode",
+    "SavedReport",
 ]

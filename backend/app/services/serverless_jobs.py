@@ -22,10 +22,9 @@ from app.github.client import GitHubNetworkError, GitHubServiceError
 from app.services.advanced_intelligence import repository_health
 from app.services.architecture_inference import generate_architecture_artifacts
 from app.services.audit import log_audit_event
-from app.services.evidence import verify_evidence_source
 from app.services.github_sync import RepositorySync, SyncInProgressError, connect_repository, repository_sync_lock
 from app.services.hdr_handoff import after_analysis
-from app.services.rhd import top_actions
+from app.services.report import save_report
 from app.services.source_analysis import analyze_repository_source
 from app.services.triage import open_triage
 
@@ -74,13 +73,10 @@ def _architecture(db: Session, repo: Repository, payload: dict[str, Any]) -> dic
     return {"status": result["status"], "repository_id": repo.id, "evidence_version": result["evidence_version"], "artifact_count": len(result["artifacts"]), "artifact_titles": [str(item["title"]) for item in result["artifacts"]]}
 
 
-def _validate_evidence(db: Session, repo: Repository, payload: dict[str, Any]) -> dict[str, Any]:
-    """Look up every source cited by the priorities list, instead of assuming they exist."""
-    cited = [evidence for action in top_actions(db, repo.id, 20) for evidence in action["evidence"]]
-    missing = [item for item in cited if not verify_evidence_source(db, repo.id, str(item["source_type"]), int(item["source_id"]))]
-    if missing:
-        raise RuntimeError(f"{len(missing)} cited sources do not exist in the synced data")
-    return {"checked": len(cited), "missing": 0}
+def _save_report(db: Session, repo: Repository, payload: dict[str, Any]) -> dict[str, Any]:
+    """Look up every source that the report cites, instead of assuming they exist, then keep the report."""
+    row = save_report(db, repo)
+    return {"checked": len(row.content["sources"]), "missing": 0, "report_id": row.id, "statements": sum(len(part["statements"]) for part in row.content["sections"])}
 
 
 # (stage, message shown while it runs, key of its stored result, work)
@@ -94,7 +90,7 @@ STAGES: tuple[tuple[str, str, str, Callable[[Session, Repository, dict[str, Any]
     ("BUILD_INDEX", "Building the search index", "index", _build_index),
     ("ANALYZE", "Triaging issues and measuring health", "analysis", _analyze),
     ("GENERATE_ARCHITECTURE", "Drawing the architecture", "architecture", _architecture),
-    ("VALIDATE_EVIDENCE", "Checking that every source exists", "evidence", _validate_evidence),
+    ("VALIDATE_EVIDENCE", "Checking that every source exists", "evidence", _save_report),
 )
 RHD_ANALYSIS_STAGES = [*(stage[0] for stage in STAGES), "READY"]
 STAGE_MESSAGES = {stage[0]: stage[1] for stage in STAGES} | {"READY": "Analysis complete"}
