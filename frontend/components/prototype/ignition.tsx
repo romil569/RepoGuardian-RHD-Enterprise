@@ -45,9 +45,9 @@ const smooth = (value: number) => { const t = clamp(value); return t * t * (3 - 
 const push = (value: number) => { const t = clamp(value); return t < 0.5 ? 16 * t ** 5 : 1 - (-2 * t + 2) ** 5 / 2; };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
-type Props = { act: Act; traced: Traced; origin: { x: number; y: number }; /** Finds the beam in the deck that waits underneath. */ target: () => DOMRect | undefined; vertical: boolean };
+type Props = { act: Act; traced: Traced; origin: { x: number; y: number }; /** Finds the beam in the deck that waits underneath. */ target: () => DOMRect | undefined };
 
-export function Ignition({ act, traced, origin, target, vertical }: Props) {
+export function Ignition({ act, traced, origin, target }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const live = useRef({ act, since: 0, reach: 0 });
   useEffect(() => { if (live.current.act !== act) live.current = { ...live.current, act, since: performance.now() }; }, [act]);
@@ -91,10 +91,10 @@ export function Ignition({ act, traced, origin, target, vertical }: Props) {
       } else {
         const box = target(), forward = it.act === "ignite";
         const middle = box ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : { x: width / 2, y: height / 2 };
-        const start = vertical ? box?.top ?? 0 : box?.left ?? 0, size = vertical ? box?.height ?? height : box?.width ?? width;
+        const start = box?.top ?? 0, size = box?.height ?? height;
         // The colour of a line is decided by where it is: cyan towards RHD, magenta towards HDR.
         const turn = forward ? smooth((time - 250) / 700) : 1 - smooth((time - LAND_MS * 0.3) / (LAND_MS * 0.4));
-        const wash = vertical ? pen.createLinearGradient(0, start, 0, start + size) : pen.createLinearGradient(start, 0, start + size, 0);
+        const wash = pen.createLinearGradient(0, start, 0, start + size);
         const towards = (r: number, g: number, b: number) => `rgb(${lerp(0, r, turn)} ${lerp(229, g, turn)} ${lerp(255, b, turn)})`;
         wash.addColorStop(0.3, "rgb(0 229 255)"); wash.addColorStop(0.5, towards(190, 190, 255)); wash.addColorStop(0.7, towards(255, 43, 214));
         for (const line of segments) {
@@ -103,25 +103,25 @@ export function Ignition({ act, traced, origin, target, vertical }: Props) {
           const fade = forward ? 1 - smooth((time - 1500) / 500) : smooth(time / 160) * (1 - smooth((time - LAND_MS * 0.66) / (LAND_MS * 0.34)));
           if (fade <= 0) continue;
           const place = (point: [number, number]): [number, number] => {
-            const share = vertical ? point[1] / height : point[0] / width, spread = lerp(share, 0.5 + (share - 0.5) * 0.3, Math.sin(clamp(go) * Math.PI));
-            return vertical ? [lerp(point[0], middle.x, go), lerp(point[1], start + spread * size, go)] : [lerp(point[0], start + spread * size, go), lerp(point[1], middle.y, go)];
+            const share = point[1] / height, spread = lerp(share, 0.5 + (share - 0.5) * 0.3, Math.sin(clamp(go) * Math.PI));
+            return [lerp(point[0], middle.x, go), lerp(point[1], start + spread * size, go)];
           };
           stroke({ ...line, from: place(line.from), to: place(line.to) }, 0, 1, fade * (0.35 + 0.4 * go) * (go > 0.98 ? 0.3 : 1), 1 + go * 0.6, wash);
         }
         // The beam: born in the middle, then it runs out to RHD and HDR.
         const born = forward ? smooth((time - 780) / 380) * (1 - smooth((time - 2050) / 420)) : 1 - smooth(time / 420), open = forward ? push((time - 850) / 900) : 1;
         if (born > 0) {
-          const half = (size / 2) * lerp(0.16, 1, open), paint = vertical ? pen.createLinearGradient(0, middle.y - half, 0, middle.y + half) : pen.createLinearGradient(middle.x - half, 0, middle.x + half, 0);
+          const half = (size / 2) * lerp(0.16, 1, open), paint = pen.createLinearGradient(0, middle.y - half, 0, middle.y + half);
           for (const [at, colour] of [[0, "0,229,255,0"], [0.06, "0,229,255,1"], [0.36, "120,235,255,1"], [0.5, "255,255,255,1"], [0.64, "255,140,235,1"], [0.94, "255,43,214,1"], [1, "255,43,214,0"]] as const) paint.addColorStop(at, `rgba(${colour})`);
           const bloom = 1 + 1.3 * Math.exp(-(((time - 1250) / 330) ** 2));
           pen.globalAlpha = born;
           pen.fillStyle = paint;
-          if (vertical) pen.fillRect(middle.x - 1.5, middle.y - half, 3, half * 2); else pen.fillRect(middle.x - half, middle.y - 1.5, half * 2, 3);
+          pen.fillRect(middle.x - 1.5, middle.y - half, 3, half * 2);
           // Soft light around it: three ellipses, so that there is no hard edge.
-          for (const [at, reach, thick, hue] of [[-0.5, 0.72, 62, "0,229,255"], [0.5, 0.72, 62, "255,43,214"], [0, 0.5, 34, "225,235,255"]] as const) {
+          for (const [at, reach, thick, hue] of [[-0.5, 0.74, 88, "0,229,255"], [0.5, 0.74, 88, "255,43,214"], [0, 0.5, 44, "225,235,255"]] as const) {
             pen.save();
-            pen.translate(middle.x + (vertical ? 0 : at * half), middle.y + (vertical ? at * half : 0));
-            pen.scale(vertical ? thick * bloom : half * reach, vertical ? half * reach : thick * bloom);
+            pen.translate(middle.x, middle.y + at * half);
+            pen.scale(thick * bloom, half * reach);
             const light = pen.createRadialGradient(0, 0, 0, 0, 0, 1);
             for (const [stop, alpha] of [[0, 0.5], [0.25, 0.27], [0.55, 0.08], [1, 0]]) light.addColorStop(stop, `rgba(${hue},${alpha})`);
             pen.fillStyle = light;
@@ -135,7 +135,7 @@ export function Ignition({ act, traced, origin, target, vertical }: Props) {
     };
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
-  }, [origin, target, traced, vertical]);
+  }, [origin, target, traced]);
 
   return <canvas ref={ref} aria-hidden className="ignition-lines" />;
 }

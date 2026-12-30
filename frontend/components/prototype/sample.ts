@@ -2,6 +2,7 @@
 
 export const REPOSITORY = "sample/parcel-tracker";
 export const MODEL = "qwen3.5:9b";
+export const SMALL_MODEL = "qwen3.5:4b";
 export const TESTS_BEFORE = 41;
 
 /** Commits per day for 84 invented days. The beam draws one beat for each day with commits. */
@@ -17,7 +18,10 @@ export type Sample = {
   priority: "Critical" | "High" | "Medium" | "Low";
   decision: "Can be fixed" | "Needs information" | "Possible duplicate" | "Already in a pull request" | "Needs your decision";
   reason: string;
-  fix?: { docs?: boolean; file: string; line: number; cause: string; change: string; risk: string; testFile?: string; test?: string[]; failure?: string[]; diff: Line[]; message: string; branch: string; commit: string };
+  fix?: { docs?: boolean; file: string; line: number; cause: string; change: string; risk: string; testFile?: string; test?: string[]; failure?: string[]; diff: Line[]; passed?: string[]; message: string; branch: string; commit: string };
+  /** What HDR tries in the scenario where the fix does not work. */
+  tries?: { change: string; diff: Line[]; result: string; output: string[] }[];
+  advice?: string;
 };
 
 export const FINDINGS: Sample[] = [
@@ -32,8 +36,15 @@ export const FINDINGS: Sample[] = [
       test: ["def test_days_left_without_delivery_date():", "    parcel = Parcel(id=\"P-7\", delivery_date=None)", "    assert days_left(parcel, date(2026, 12, 1)) is None"],
       failure: ["tests/test_eta.py F", "TypeError: unsupported operand type(s) for -:", "           'NoneType' and 'datetime.date'", "1 failed in 0.08s"],
       diff: [{ kind: "same", text: "def days_left(parcel, today):" }, { kind: "add", text: "    if parcel.delivery_date is None:" }, { kind: "add", text: "        return None" }, { kind: "same", text: "    return (parcel.delivery_date - today).days" }],
+      passed: ["tests/test_eta.py .......", "tests/test_pricing.py .........", "tests/test_report.py ..........................", "42 passed in 1.31s"],
       message: "Handle parcels without a delivery date"
-    }
+    },
+    tries: [
+      { change: "Return no estimate when the date is missing.", result: "2 other tests fail: the weekly report adds up the days.", diff: [{ kind: "same", text: "def days_left(parcel, today):" }, { kind: "add", text: "    if parcel.delivery_date is None:" }, { kind: "add", text: "        return None" }, { kind: "same", text: "    return (parcel.delivery_date - today).days" }], output: ["tests/test_report.py ....FF", "TypeError: unsupported operand type(s) for +=:", "           'int' and 'NoneType'", "2 failed, 40 passed in 1.38s"] },
+      { change: "Return 0 days when the date is missing.", result: "The new test fails: 0 is a wrong estimate, not a missing one.", diff: [{ kind: "same", text: "def days_left(parcel, today):" }, { kind: "add", text: "    if parcel.delivery_date is None:" }, { kind: "add", text: "        return 0" }, { kind: "same", text: "    return (parcel.delivery_date - today).days" }], output: ["tests/test_eta.py F", "assert 0 is None", " +  where 0 = days_left(Parcel(id='P-7'), date(2026, 12, 1))", "1 failed, 41 passed in 1.33s"] },
+      { change: "Return no estimate, and leave these parcels out of the weekly report.", result: "1 other test fails: the report must count every parcel.", diff: [{ kind: "same", text: "def weekly_total(parcels, today):" }, { kind: "cut", text: "    return sum(days_left(p, today) for p in parcels)" }, { kind: "add", text: "    return sum(days_left(p, today) for p in parcels if p.delivery_date)" }], output: ["tests/test_report.py ...F..", "test_total_counts_every_parcel", "assert 11 == 12", "1 failed, 41 passed in 1.35s"] }
+    ],
+    advice: "Decide what the weekly report should show for a parcel without a delivery date. Then HDR can try again."
   },
   {
     id: "ISSUE-18", title: "Weight is rounded down, so some parcels are billed too low", priority: "High", decision: "Can be fixed", reason: "pricing.py cuts off the decimals before it looks up the price.",
@@ -46,6 +57,7 @@ export const FINDINGS: Sample[] = [
       test: ["def test_part_kilograms_are_billed_as_full():", "    assert billable_weight(2.4) == 3"],
       failure: ["tests/test_pricing.py F", "assert 2 == 3", " +  where 2 = billable_weight(2.4)", "1 failed in 0.05s"],
       diff: [{ kind: "same", text: "def billable_weight(kilograms):" }, { kind: "cut", text: "    return int(kilograms)" }, { kind: "add", text: "    return math.ceil(kilograms)" }],
+      passed: ["tests/test_eta.py .......", "tests/test_pricing.py ..........", "tests/test_report.py ..........................", "43 passed in 1.29s"],
       message: "Bill part kilograms as full kilograms"
     }
   },
@@ -75,5 +87,9 @@ export const PROBLEMS: Record<Exclude<Outcome, "connects"> | "cancelled" | "lost
   "no-model": { reason: `Ollama is running, but the model ${MODEL} is not installed.`, next: "Choose an installed model in Settings, or download this one there. It is 6.6 GB. Nothing downloads without your yes." },
   slow: { reason: `${MODEL} did not answer in time.`, next: "Close programs that use a lot of memory, or choose a smaller model. Then connect again." },
   cancelled: { reason: "You cancelled the connection.", next: "Nothing was changed. Connect again when you are ready." },
-  lost: { reason: "HDR stopped answering, so the Command Deck closed.", next: "Your progress is saved. Connect again to continue at the same place." }
+  lost: { reason: "HDR stopped answering, so the Command Deck closed.", next: "Your choices are saved. Connect again to continue." }
 };
+
+/** What happens after HDR connects. Only the prototype has this choice. */
+export type Scenario = "works" | "fails" | "plan";
+export const SCENARIOS: { value: Scenario; label: string }[] = [{ value: "works", label: "Fix works" }, { value: "fails", label: "Fix fails 3 times" }, { value: "plan", label: "Plan only" }];
