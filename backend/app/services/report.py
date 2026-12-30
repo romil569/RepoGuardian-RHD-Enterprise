@@ -20,14 +20,14 @@ from app.core.config import settings
 from app.db.models import Issue, PullRequest, Release, Repository, SavedReport
 from app.github.client import FULL_NAME_RE
 from app.services.advanced_intelligence import repository_health
-from app.services.answers import AnswerBuilder, _coverage_gaps, _merged_since, _percent, count, day, words
+from app.services.answers import AnswerBuilder, _coverage_gaps, _percent, count, day, words
 from app.services.assessments import file_ref, maintenance_review, release_readiness
 from app.services.evidence import verify_evidence_source
 from app.services.issue_analysis import as_utc
 from app.services.pr_intelligence import open_pr_risks
 from app.services.rhd import top_actions
 from app.services.security_intelligence import without_secrets
-from app.services.triage import duplicate_clusters, open_triage
+from app.services.triage import duplicate_clusters, open_triage, triage_repository
 
 SCHEMA = "repoguardian-report/1"
 FACT, INTERPRETATION, HYPOTHESIS, UNKNOWN = "fact", "interpretation", "hypothesis", "unknown"
@@ -85,18 +85,52 @@ class ReportBuilder:
         }
 
 
+# Wording that a report states about an issue or a pull request, where the shared rules use a broader phrase.
+REASONS = {"affects users": "looks like a bug"}
+DOCS_TITLE = re.compile(r"^docs?\b|\btypos?\b", re.I)
+DECORATION = re.compile(r"[*=~#_-]{4,}|[*`]")
+
+
+def _weak_risk(item: dict[str, Any]) -> str | None:
+    """Missing tests and many importers describe most small changes, so alone they are no reason to warn."""
+    if item["basis"] == "wording_only":
+        return "pull request risk judged from the title only"
+    if DOCS_TITLE.search(str(item["title"])) and not any(factor["basis"] == "size" for factor in item["factors"]):
+        return "pull request risk of a change to documentation"
+    if not any(factor["basis"] == "size" or str(factor["reason"]).startswith("changes ") and "without changing any test" not in factor["reason"] for factor in item["factors"]):
+        return "pull request risk that rests only on missing tests or on how many files import the code"
+    return None
+
+
+def _reason(factor: dict[str, Any]) -> str:
+    """Name a file, so that the reader can check the reason."""
+    named = factor.get("basis") == "files" and factor.get("files")
+    return f"{factor['reason']} ({factor['files'][0]})" if named else str(factor["reason"])
+
+
+def _weak_security(item: Any) -> bool:
+    """The word alone, in the text of an issue that is about something else."""
+    return item.security["signals"] == ["GENERAL_SECURITY_WORDING"] and not re.search(r"security|vulnerab", item.title, re.I)
+
+
 def _overview(db: Session, out: ReportBuilder) -> None:
     repo, profile = out.repo, out.repo.profile or {}
     if repo.description:
         out.add("overview", FACT, f"GitHub describes it as \"{repo.description.rstrip('.')}\".")
     summary = profile.get("summary")
-    if summary and summary["text"].strip(" .").lower() != (repo.description or "").strip(" .").lower():
-        out.add("overview", FACT, f"The README says: \"{summary['text']}\"", file_ref(repo, summary["path"], summary["line"]))
+    opening = " ".join(DECORATION.sub(" ", summary["text"]).split()) if summary else ""
+    if opening and opening.strip(" .").lower() != (repo.description or "").strip(" .").lower():
+        out.add("overview", FACT, f"The README says: \"{opening}\"", file_ref(repo, summary["path"], summary["line"]))
     if languages := profile.get("languages"):
         total = sum(item["bytes"] for item in languages) or 1
-        out.add("overview", FACT, "By size, the program files are " + ", ".join(f"{item['name']} ({_percent(item['bytes'] / total)})" for item in languages[:4]) + ".")
+        out.add("overview", FACT, "By size, the program files that were read are " + ", ".join(f"{item['name']} ({_percent(item['bytes'] / total)})" for item in languages[:4]) + ".")
     if entries := profile.get("entry_points"):
-        out.add("overview", INTERPRETATION, "Going by their names, the program starts in " + ", ".join(entries[:4]) + ".", *[file_ref(repo, path) for path in entries[:4]])
+        nearest = min(path.count("/") for path in entries)
+        entries = [path for path in entries if path.count("/") == nearest][:2]
+        out.add("overview", INTERPRETATION, "Going by the file name, reading can start at " + " or ".join(entries) + ".", *[file_ref(repo, path) for path in entries])
+
+
+PARTS = {"backlog": "issues closed", "staleness": "issues kept fresh", "priority_risk": "free of urgent issues", "duplicate_burden": "free of duplicates", "response": "reply speed", "pr_flow": "pull requests kept fresh", "hygiene": "project files in place"}
 
 
 def _health(db: Session, out: ReportBuilder) -> None:
@@ -117,13 +151,29 @@ def _health(db: Session, out: ReportBuilder) -> None:
             out.add("health", FACT, f"No file for {', '.join(name.removeprefix('a ') for name in missing)} was found in the source. An organization can share such files from another repository.", out.page("Files", f"tree/{(repo.profile or {}).get('head_sha') or repo.default_branch}"))
     if health["overall_score"] is not None:
         weakest = min(health["dimension_scores"].items(), key=lambda item: item[1])
-        out.add("health", INTERPRETATION, f"Overall health is {words(health['health_state'])}, {health['overall_score']} out of 100. The weakest part is {words(weakest[0])}, {weakest[1]} out of 100. The score is a plain average of fixed checks.")
+        out.add("health", INTERPRETATION, f"Overall health is {words(health['health_state'])}, {health['overall_score']} out of 100. The weakest part is \"{PARTS[weakest[0]]}\", {weakest[1]} out of 100. The score is a plain average of fixed checks.")
     if health["not_measured"]:
-        out.add("unknown", UNKNOWN, "Not measured, because there is no data: " + ", ".join(words(item) for item in health["not_measured"]) + ".")
+        out.add("unknown", UNKNOWN, "Not measured, because there is no data: " + ", ".join(PARTS[item] for item in health["not_measured"]) + ".")
 
 
 def _priorities(db: Session, out: ReportBuilder) -> list[dict[str, Any]]:
-    actions = top_actions(db, out.repo.id, 5)
+    """Everything urgent, or the first three. An entry whose reason is too weak for its own section is not a priority either."""
+    weak = {item.number for item in open_triage(db, out.repo.id) if _weak_security(item)}
+    weak |= {int(item["github_pr_number"]) for item in open_pr_risks(db, out.repo.id) if _weak_risk(item)}
+    alike = {source["github_number"] for source in out._sources.sources if any(source["id"] in row["sources"] for row in out.rows["duplicates"])}
+    ranked = []
+    for item in top_actions(db, out.repo.id, 25):
+        reasons = [REASONS.get(reason, reason) for reason in str(item["reason"]).split(", ")]
+        if "similar reports exist" in reasons and item["affected"]["number"] not in alike:
+            reasons.remove("similar reports exist")
+            if item["priority"] == "MEDIUM":
+                continue
+        if item["priority"] == "MEDIUM" and reasons == ["looks like a bug"]:
+            continue  # true of most open issues
+        if item["affected"]["number"] not in weak:
+            ranked.append(item | {"reason": ", ".join(reasons)})
+    ranked = ranked[:5]
+    actions = [item for index, item in enumerate(ranked) if index < 3 or item["priority"] in {"HIGH", "CRITICAL"}]
     recommendations = []
     for item in actions:
         affected = item["affected"]
@@ -137,21 +187,31 @@ def _priorities(db: Session, out: ReportBuilder) -> list[dict[str, Any]]:
 
 def _incomplete(db: Session, out: ReportBuilder) -> None:
     rows = [item for item in open_triage(db, out.repo.id) if item.decision == "NEEDS_INFORMATION"]
+    bodies = dict(db.query(Issue.id, Issue.body).filter(Issue.id.in_([item.issue_id for item in rows])).all())
     for item in sorted(rows, key=lambda row: not row.completeness.get("waiting_label")):
         if label := item.completeness.get("waiting_label"):
             out.add("incomplete", FACT, f"Issue #{item.number} \"{item.title}\" carries the label \"{label}\".", item.evidence())
+        elif item.category != "BUG" or re.search(r"#\d+", bodies[item.issue_id] or ""):
+            out.omit("missing details in a short issue that is not clearly a bug report")
         else:
             out.add("incomplete", INTERPRETATION, f"Issue #{item.number} \"{item.title}\" seems to lack: {', '.join(item.completeness['missing_information'])}.", item.evidence())
-    if not rows:
+    if not out.rows["incomplete"]:
         out.notes["incomplete"] = "No open issue clearly lacks key details."
 
 
 def _duplicates(db: Session, out: ReportBuilder) -> None:
     clusters: list[dict[str, Any]] = duplicate_clusters(db, out.repo.id, limit=1000)
+    triage = triage_repository(db, out.repo.id)
     for cluster in clusters:
-        members = cluster["members"]
+        members: Any = cluster["members"]
+        inside = {item["source_id"] for item in members}
+        links: list[Any] = [link for number in inside for link in list(triage[number].duplicates["duplicate_candidates"]) if link["candidate_issue_id"] in inside]  # type: ignore[call-overload]
+        # Reports about the same function share its name. The rest of the text or the whole title has to agree as well.
+        if not any(link["semantic_similarity"] >= 0.5 or link["keyword_overlap"] >= 0.7 for link in links):
+            out.omit("possible duplicates that share only a few words")
+            continue
         out.add("duplicates", HYPOTHESIS, f"{', '.join('#' + str(item['number']) for item in members)} may describe the same problem: " + "; ".join(f"\"{item['title']}\"" for item in members[:3]) + ".", *members[:4])
-    if not clusters:
+    if not out.rows["duplicates"]:
         out.notes["duplicates"] = "No open issues look like duplicates of each other."
 
 
@@ -159,14 +219,14 @@ def _pull_requests(db: Session, out: ReportBuilder) -> None:
     risks = open_pr_risks(db, out.repo.id)
     raised = [item for item in risks if item["risk_level"] != "LOW"]
     for item in raised:
-        if item["basis"] == "wording_only":
-            out.omit("pull request risk judged from the title only")
+        if reason := _weak_risk(item):
+            out.omit(reason)
             continue
-        out.add("pull_requests", INTERPRETATION, f"PR #{item['github_pr_number']} \"{item['title']}\" is {item['risk_level'].lower()} risk: {'; '.join(str(factor['reason']) for factor in item['factors'][:3])}.", {**item["evidence_refs"][0], "source_type": "PULL_REQUEST"})
+        out.add("pull_requests", INTERPRETATION, f"PR #{item['github_pr_number']} \"{item['title']}\" is {item['risk_level'].lower()} risk: {'; '.join(map(_reason, item['factors'][:3]))}.", {**item["evidence_refs"][0], "source_type": "PULL_REQUEST"})
     if unread := sum(item["basis"] == "wording_only" for item in risks):
         out.add("unknown", UNKNOWN, f"The changed files of {count(unread, 'open pull request')} were not read, so their risk is not known.")
     if not out.rows["pull_requests"]:
-        out.notes["pull_requests"] = "No open pull request matches a known risk pattern." if risks else "There are no open pull requests."
+        out.notes["pull_requests"] = "No open pull request that was read clearly matches a risk pattern." if risks else "There are no open pull requests."
 
 
 def _release(db: Session, out: ReportBuilder) -> None:
@@ -174,8 +234,10 @@ def _release(db: Session, out: ReportBuilder) -> None:
     if latest := readiness["latest_release"]:
         since = readiness["since_last_release"]
         ref = {"source_type": "RELEASE", "title": latest["tag"], "source_url": latest["url"]}
-        out.add("release", FACT, f"The latest release is {latest['tag']}, published {day(latest['published_at'])}.", ref)
-        out.add("release", FACT, f"{_merged_since(since)} and {'at least ' if since['commits_capped'] else ''}{count(since['commits'], 'commit')} made since then.", out.page(f"Changes since {latest['tag']}", f"compare/{latest['tag']}...{out.repo.default_branch}"))
+        out.add("release", FACT, f"The most recent release by date is {latest['tag']}, published {day(latest['published_at'])}.", ref)
+        out.add("release", FACT, f"{'At least ' if since['commits_capped'] else ''}{count(since['commits'], 'commit')} on {out.repo.default_branch} {'was' if since['commits'] == 1 else 'were'} written after that release.", out.page(f"Commits on {out.repo.default_branch}", f"commits/{out.repo.default_branch}"))
+        if since["merged_pull_requests"]:
+            out.add("release", FACT, f"{'At least ' if since['merged_capped'] else ''}{count(since['merged_pull_requests'], 'pull request')} {'was' if since['merged_pull_requests'] == 1 else 'were'} merged after that release.", out.page("Merged pull requests", "pulls?q=is%3Apr+is%3Amerged+sort%3Aupdated-desc"))
     else:
         out.add("release", FACT, "It has no published GitHub releases.", out.page("Releases", "releases"))
     for item in open_triage(db, out.repo.id):
@@ -186,6 +248,8 @@ def _release(db: Session, out: ReportBuilder) -> None:
 
 def _security(db: Session, out: ReportBuilder) -> None:
     flagged = [item for item in open_triage(db, out.repo.id) if item.security["security_state"] != "LOW_SECURITY_SIGNAL"]
+    out.omit("security wording in an issue that is about something else", sum(map(_weak_security, flagged)))
+    flagged = [item for item in flagged if not _weak_security(item)]
     for item in sorted(flagged, key=lambda row: -float(str(row.security["confidence"]))):
         codes: Any = item.security["signals"]
         why = ", ".join(words(code).replace("cve", "CVE").replace("rce", "RCE") for code in codes)
@@ -199,10 +263,18 @@ def _security(db: Session, out: ReportBuilder) -> None:
 
 
 def _files(db: Session, out: ReportBuilder) -> None:
-    review = maintenance_review(db, out.repo.id)
-    for item in review["findings"]:
-        if item["area"] in {"Structure", "Dependencies"} or "comment" in str(item["title"]):
-            out.add("files", FACT, f"{item['title']}: {str(item['detail']).rstrip('.')}.", *item["evidence"][:4])
+    for item in maintenance_review(db, out.repo.id)["findings"]:
+        if item["area"] == "Structure" or "comment" in str(item["title"]):
+            title = str(item["title"]).replace("of modules import each other", "of directories have files that import each other").replace("in the source", "in the program files that were read")
+            out.add("files", FACT, f"{title}: {str(item['detail']).rstrip('.')}.", *item["evidence"][:4])
+    loose: dict[str, str] = {}
+    for manifest in (out.repo.profile or {}).get("manifests") or []:
+        for item in manifest["dependencies"]:
+            if item["constraint"] == "unbounded" and item["name"].lower() != out.repo.name.lower():
+                loose.setdefault(item["name"].lower(), manifest["path"])
+    if loose:
+        names = sorted(loose)
+        out.add("files", FACT, f"{count(len(names), 'dependency').replace('dependencys', 'dependencies')}, development tools included, {'has' if len(names) == 1 else 'have'} no upper version limit: {', '.join(names[:8])}{' and more' if len(names) > 8 else ''}.", *[file_ref(out.repo, path) for path in dict.fromkeys(loose.values())])
     if not out.repo.profile:
         out.add("unknown", UNKNOWN, "What is in the source files. They were not read.")
     elif not out.rows["files"]:
@@ -216,8 +288,9 @@ def build_report(db: Session, repository_id: int, now: datetime | None = None) -
     out = ReportBuilder(repo)
     _overview(db, out)
     _health(db, out)
+    _duplicates(db, out)
     recommendations = _priorities(db, out)
-    for section in (_incomplete, _duplicates, _pull_requests, _release, _security, _files):
+    for section in (_incomplete, _pull_requests, _release, _security, _files):
         section(db, out)
     gaps = AnswerBuilder()
     _coverage_gaps(repo, gaps)

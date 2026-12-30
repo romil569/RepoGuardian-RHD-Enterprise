@@ -52,6 +52,41 @@ def test_judgments_are_never_called_facts(sample):
             assert row["label"] in reports.POSSIBLE, row
 
 
+@pytest.mark.parametrize(
+    ("title", "factors", "weak"),
+    [
+        ("Fix the parser", [("changes code without changing any test", "files"), ("26 other files import the changed code", "imports")], True),
+        ("docs: fix typos", [("changes authentication or permissions", "files")], True),
+        ("Fix the login", [("changes authentication or permissions", "files")], False),
+        ("Rewrite", [("very large change (3000 lines in 9 files)", "size")], False),
+    ],
+)
+def test_a_thin_reason_is_no_risk(title, factors, weak):
+    item = {"title": title, "basis": "changed_files", "factors": [{"reason": reason, "basis": basis} for reason, basis in factors]}
+    assert bool(reports._weak_risk(item)) is weak
+
+
+def test_authors_and_schema_modules_are_not_sensitive_files():
+    from app.services.pr_intelligence import AREAS
+
+    def areas(path):
+        return [name for name, _, pattern, _ in AREAS if pattern.search(path)]
+
+    assert areas("AUTHORS.rst") == [] and areas("src/marshmallow/schema.py") == []
+    assert areas("src/auth.py") and areas("app/authorization/rules.py") and areas("db/schema.rb") and areas("prisma/schema.prisma")
+
+
+def test_weak_statements_are_counted_not_shown(sample):
+    db, repo_id = sample
+    issue = db.query(Issue).filter_by(repository_id=repo_id, state="OPEN", github_issue_number=11).one()
+    issue.title, issue.body = "Clean up the notes page", "Our notes list several vulnerabilities of other tools. The page should be sorted by name and the links should be checked again."
+    issue.labels, issue.last_synced_at = [], datetime.now(UTC)
+    db.commit()
+    report = build_report(db, repo_id)
+    assert "#11 " not in str([row["text"] for row in statements(report) if row["id"].startswith("security")])
+    assert report["counts"]["left_out"] == sum(item["count"] for item in report["left_out"]) >= 1
+
+
 def test_a_secret_in_a_title_is_hidden(sample):
     db, repo_id = sample
     secret = "ghp_" + "c" * 36

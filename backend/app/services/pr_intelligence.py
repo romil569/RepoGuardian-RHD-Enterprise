@@ -20,8 +20,8 @@ BASE_RISK = 0.1
 AREAS: tuple[tuple[str, float, re.Pattern[str], re.Pattern[str]], ...] = tuple(
     (name, weight, re.compile(path, re.I), re.compile(words, re.I))
     for name, weight, path, words in (
-        ("database migration or schema", 0.2, r"(?:^|/)(?:migrations?|alembic|prisma)/|schema\.(?:sql|prisma|py|ts)$|\.sql$", r"\bmigrat|\bschema\b"),
-        ("authentication or permissions", 0.18, r"(?:^|[/_.-])(?:auth\w*|login|session|permissions?|oauth|jwt|acl|rbac)(?:[/_.-]|$)", r"\b(?:o?auth(?:n|z|2)?|authenticat\w*|authoriz\w*|authoris\w*)\b|\blogin\b|\bpermission|\boauth\b"),
+        ("database migration or schema", 0.2, r"(?:^|/)(?:migrations?|alembic|prisma)/|(?:^|/)(?:db|database)/(?:.*/)?schema\.\w+$|\.(?:sql|prisma)$", r"\bmigrat|\bschema\b"),
+        ("authentication or permissions", 0.18, r"(?:^|[/_.-])(?:auth(?!ors?\b)\w*|login|session|permissions?|oauth|jwt|acl|rbac)(?:[/_.-]|$)", r"\b(?:o?auth(?:n|z|2)?|authenticat\w*|authoriz\w*|authoris\w*)\b|\blogin\b|\bpermission|\boauth\b"),
         ("security-sensitive code", 0.18, r"(?:^|[/_.-])(?:security|crypto|secrets?|tokens?)(?:[/_.-]|$)", r"\bsecurity\b|\bencrypt|\bsecrets?\b"),
         ("payments", 0.18, r"(?:^|[/_.-])(?:payments?|billing|checkout|invoices?)(?:[/_.-]|$)", r"\bpayment|\bbilling\b"),
         ("CI or deployment", 0.12, r"^\.github/workflows/|(?:^|/)(?:dockerfile[\w.]*|docker-compose[\w.-]*\.ya?ml|vercel\.json)$|\.tf$|(?:^|/)(?:k8s|helm|deploy)/", r"\bdeploy|\bci\b|\bdocker"),
@@ -66,11 +66,13 @@ def _factors(pr: PullRequest, repo: Repository | None) -> tuple[list[dict[str, o
         matched = [path for path in paths if pattern.search(path) and not TEST_RE.search(path) and not EXAMPLE_RE.search(path)]
         if matched:
             factors.append({"reason": f"changes {name}", "weight": weight, "basis": "files", "files": matched[:5]})
+    # GitHub lists at most 300 files here, so a longer change is only known to be that large.
+    size = f"{'at least ' if len(paths) >= 300 else ''}{sum(int(item.get('additions') or 0) + int(item.get('deletions') or 0) for item in pr.files)} lines in {len(paths)}{' or more' if len(paths) >= 300 else ''} files"
     lines = sum(int(item.get("additions") or 0) + int(item.get("deletions") or 0) for item in pr.files)
     if lines > 1000 or len(paths) > 40:
-        factors.append({"reason": f"very large change ({lines} lines in {len(paths)} files)", "weight": 0.25, "basis": "size"})
+        factors.append({"reason": f"very large change ({size})", "weight": 0.25, "basis": "size"})
     elif lines > 300 or len(paths) > 15:
-        factors.append({"reason": f"large change ({lines} lines in {len(paths)} files)", "weight": 0.12, "basis": "size"})
+        factors.append({"reason": f"large change ({size})", "weight": 0.12, "basis": "size"})
     code = [path for path in paths if language_of(path) and not TEST_RE.search(path)]
     if code and not any(TEST_RE.search(path) for path in paths):
         factors.append({"reason": "changes code without changing any test", "weight": 0.12, "basis": "files"})

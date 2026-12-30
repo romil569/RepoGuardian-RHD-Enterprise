@@ -140,7 +140,7 @@ def _coverage_gaps(repo: Repository, out: AnswerBuilder) -> None:
 def _percent(share: float) -> str:
     if 0.99 <= share < 1:
         return "over 99%"
-    return f"{round(100 * share)}%" if share >= 0.005 else "under 1%"
+    return f"{round(100 * share)}%" if share >= 0.01 else "under 1%"
 
 
 def _overview(db: Session, repo: Repository, question: str, out: AnswerBuilder) -> None:
