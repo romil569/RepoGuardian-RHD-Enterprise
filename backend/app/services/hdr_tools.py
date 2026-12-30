@@ -1,0 +1,184 @@
+"""What HDR's local model may touch: read, search and edit inside one clone. Standard library only.
+
+The model never gets a shell, the network or git. Every path is checked here, in code, so text
+inside an issue or a file cannot widen what the model can do.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+import re
+import subprocess
+from pathlib import Path
+from types import ModuleType
+
+SCRIPTS = Path(__file__).resolve().parents[3] / "hdr-skill" / "scripts"
+MAX_FILE_BYTES = 400_000
+CONFIG = re.compile(r"(?:^|/)(?:pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|package\.json|\.coveragerc|noxfile\.py)$|(?:^|/)\.github/|(?:^|/)\.gitlab-ci", re.I)
+RISKY_MODULES = {"subprocess", "socket", "ctypes", "urllib", "http", "requests", "httpx", "aiohttp", "ftplib", "smtplib", "telnetlib", "multiprocessing", "winreg", "webbrowser", "importlib", "pty", "shutil", "pickle", "marshal"}
+RISKY_CALLS = {"eval", "exec", "compile", "__import__", "system", "popen", "remove", "unlink", "rmdir", "removedirs", "rmtree", "startfile", "kill", "environ", "getenv", "breakpoint", "input", "globals", "__builtins__", "__subclasses__"}
+RISKY_PREFIX = ("exec", "spawn", "fork")
+
+
+class ToolError(Exception):
+    """A refusal or a mistake, in words the model can act on."""
+
+
+def script(name: str) -> ModuleType:
+    """HDR's own rules stay in one place: hdr-skill/scripts."""
+    spec = importlib.util.spec_from_file_location(f"repoguardian_{name}", SCRIPTS / f"{name}.py")
+    if spec is None or spec.loader is None:
+        raise ToolError(f"HDR's file {name}.py is missing.")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+HDR, GUARD = script("hdr"), script("guard")
+
+
+def is_test(name: str) -> bool:
+    return bool(HDR.TEST.search(name))
+
+
+def is_doc(name: str) -> bool:
+    return bool(HDR.DOC.search(name)) and not HDR.NOT_DOC.search(name)
+
+
+def risky(source: str) -> set[str]:
+    """Names that reach other programs, the network or delete files. A filter, not a sandbox."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found |= {item.name.split(".")[0] for item in node.names} & RISKY_MODULES
+        elif isinstance(node, ast.ImportFrom):
+            found |= {(node.module or "").split(".")[0]} & RISKY_MODULES
+            found |= {item.name for item in node.names if item.name in RISKY_CALLS or (node.module == "os" and item.name.startswith(RISKY_PREFIX))}
+        elif isinstance(node, ast.Name) and node.id in RISKY_CALLS:
+            found.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            base = node.value.id if isinstance(node.value, ast.Name) else ""
+            if (base in {"os", "sys", "builtins"} and (node.attr in RISKY_CALLS or node.attr.startswith(RISKY_PREFIX))) or node.attr in {"unlink", "rmdir", "rmtree", "__subclasses__", "__globals__", "__builtins__"}:
+                found.add(node.attr)
+    return found
+
+
+class Workspace:
+    def __init__(self, clone: Path) -> None:
+        self.clone = clone.resolve()
+        done = subprocess.run(["git", "-c", "core.quotepath=off", "ls-files"], cwd=self.clone, capture_output=True, text=True, encoding="utf-8", check=True)
+        self.names = [name for name in done.stdout.splitlines() if not GUARD.SECRET_FILE.search(name)]
+        self.before: dict[str, bytes | None] = {}
+
+    def path(self, name: str) -> tuple[Path, str]:
+        name = str(name or "").strip().replace("\\", "/").removeprefix("./")
+        target = (self.clone / name).resolve()
+        if not name or not GUARD.inside(target, self.clone):
+            raise ToolError("Only files inside the repository may be used.")
+        relative = target.relative_to(self.clone).as_posix()
+        if ".git" in [part.lower() for part in relative.split("/")] or ":" in relative or GUARD.SECRET_FILE.search(relative):
+            raise ToolError(f"{name} may not be opened.")
+        return target, relative
+
+    def text(self, name: str) -> str:
+        target, relative = self.path(name)
+        if not target.is_file() or (relative not in self.names and relative not in self.before):
+            close = [item for item in self.names if Path(item).name == Path(relative).name][:3]
+            raise ToolError(f"There is no file {relative}." + (f" Did you mean {', '.join(close)}?" if close else ""))
+        if target.stat().st_size > MAX_FILE_BYTES:
+            raise ToolError(f"{relative} is too large to read.")
+        return target.read_text(encoding="utf-8", errors="replace")
+
+    def read(self, name: str, start: int = 1, lines: int = 400) -> str:
+        rows = self.text(name).splitlines()
+        start = max(1, start)
+        shown = rows[start - 1 : start - 1 + lines]
+        more = f"\n... {len(rows) - start + 1 - len(shown)} more lines" if start - 1 + len(shown) < len(rows) else ""
+        return HDR.clean("\n".join(f"{number}: {row}" for number, row in enumerate(shown, start)), 40_000) + more
+
+    def search(self, words: str) -> str:
+        words = str(words or "").strip()
+        if len(words) < 2:
+            raise ToolError("Search for at least two characters.")
+        found = []
+        for name in self.names:
+            try:
+                rows = self.text(name).splitlines()
+            except ToolError:
+                continue
+            found += [f"{name}:{number}: {row.strip()[:160]}" for number, row in enumerate(rows, 1) if words.lower() in row.lower()]
+            if len(found) >= 40:
+                break
+        return HDR.clean("\n".join(found[:40]), 6000) or "Nothing found."
+
+    def write(self, name: str, content: str) -> None:
+        target, relative = self.path(name)
+        if relative not in self.before:
+            self.before[relative] = target.read_bytes() if target.is_file() else None
+        old = self.before[relative]
+        if relative.endswith(".py"):
+            try:
+                new = risky(content)
+            except (SyntaxError, ValueError) as exc:
+                raise ToolError(f"{relative} would not be valid Python: {exc}") from None
+            try:
+                known = risky((old or b"").decode("utf-8", "replace"))
+            except (SyntaxError, ValueError):
+                known = set()
+            if new - known:
+                raise ToolError(f"This code may not use {', '.join(sorted(new - known))}.")
+        newline = "\r\n" if old and b"\r\n" in old else "\n"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content.replace("\r\n", "\n").replace("\n", newline).encode("utf-8"))
+
+    def add_test(self, name: str, content: str) -> None:
+        target, relative = self.path(name)
+        if not is_test(relative) or relative in self.names:
+            raise ToolError("A new test goes into a new test file.")
+        if HDR.SKIP.search("".join(f"+{row}\n" for row in content.splitlines())):
+            raise ToolError("The test may not be skipped or marked as an expected failure.")
+        self.write(relative, content)
+
+    def edit(self, name: str, old: str, new: str, docs: bool = False) -> None:
+        """Replaces one exact piece of text. An empty `old` makes a new file."""
+        target, relative = self.path(name)
+        if is_test(relative) or CONFIG.search(relative):
+            raise ToolError(f"{relative} is a test or its configuration. The fix may not change it.")
+        if docs != is_doc(relative):
+            raise ToolError(f"{relative} may not be changed for this finding. Change only {'documentation' if docs else 'code'}.")
+        if not old.strip():
+            if target.exists():
+                raise ToolError(f"{relative} exists. Give the exact text to replace in `old`.")
+            return self.write(relative, new)
+        text = self.text(relative).replace("\r\n", "\n")
+        old, new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
+        if text.count(old) != 1:
+            # Small models lose the indentation of the first line. Accept it only when one place fits.
+            rows, wanted = text.split("\n"), old.strip("\n").split("\n")
+            places = [i for i in range(len(rows) - len(wanted) + 1) if [row.strip() for row in rows[i : i + len(wanted)]] == [row.strip() for row in wanted]]
+            if text.count(old) > 1 or len(places) != 1:
+                raise ToolError(f"`old` was found {max(text.count(old), len(places))} times in {relative}. It must match exactly one place. Copy whole lines, without line numbers.")
+            at, fresh = places[0], new.strip("\n").split("\n")
+            lead = lambda row: row[: len(row) - len(row.lstrip())]  # noqa: E731
+            missing = lead(rows[at])[: max(0, len(lead(rows[at])) - len(lead(wanted[0])))]
+            whole = all(lead(a) == missing + lead(b) for a, b in zip(rows[at : at + len(wanted)], wanted, strict=True) if b.strip())
+            fresh = [(missing if whole or i == 0 else "") + row if row.strip() else row for i, row in enumerate(fresh)]
+            result = "\n".join([*rows[:at], *fresh, *rows[at + len(wanted) :]])
+        else:
+            result = text.replace(old, new)
+        if result == text:
+            raise ToolError("The edit changes nothing.")
+        self.write(relative, result)
+
+    def undo(self, tests: bool = False) -> None:
+        """Puts back what this object changed. With tests=False the new test stays."""
+        for name, content in list(self.before.items()):
+            if is_test(name) != tests:
+                continue
+            target = self.clone / name
+            if content is None:
+                target.unlink(missing_ok=True)
+            else:
+                target.write_bytes(content)
+            del self.before[name]
