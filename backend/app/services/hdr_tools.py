@@ -7,9 +7,11 @@ inside an issue or a file cannot widen what the model can do.
 from __future__ import annotations
 
 import ast
+import builtins
 import importlib.util
 import re
 import subprocess
+import symtable
 from pathlib import Path
 from types import ModuleType
 
@@ -62,6 +64,20 @@ def risky(source: str) -> set[str]:
             if (base in {"os", "sys", "builtins"} and (node.attr in RISKY_CALLS or node.attr.startswith(RISKY_PREFIX))) or node.attr in {"unlink", "rmdir", "rmtree", "__subclasses__", "__globals__", "__builtins__"}:
                 found.add(node.attr)
     return found
+
+
+def undefined(source: str) -> set[str]:
+    """Names that are used but defined nowhere in reach. They would only fail once that line runs."""
+    if re.search(r"^\s*from\s+\S+\s+import\s+\*", source, re.M):
+        return set()
+    top = symtable.symtable(source, "file", "exec")
+    tables = [top]
+    for table in tables:
+        tables += table.get_children()
+    known = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__path__", "__package__", "__spec__", "__class__", "__module__", "__qualname__", "__annotations__"}
+    known |= {item.get_name() for item in top.get_symbols() if item.is_assigned() or item.is_imported() or item.is_namespace()}
+    known |= {item.get_name() for table in tables for item in table.get_symbols() if item.is_declared_global() and item.is_assigned()}
+    return {item.get_name() for table in tables for item in table.get_symbols() if item.is_referenced() and (table is top or item.is_global()) and item.get_name() not in known}
 
 
 class Workspace:
@@ -122,12 +138,16 @@ class Workspace:
                 new = risky(content)
             except (SyntaxError, ValueError) as exc:
                 raise ToolError(f"{relative} would not be valid Python: {exc}") from None
+            before = (old or b"").decode("utf-8", "replace")
             try:
-                known = risky((old or b"").decode("utf-8", "replace"))
+                known, lost = risky(before), undefined(before)
             except (SyntaxError, ValueError):
-                known = set()
+                known, lost = set(), set()
             if new - known:
-                raise ToolError(f"This code may not use {', '.join(sorted(new - known))}.")
+                hint = " Do not delete files. pytest's tmp_path fixture gives a folder that is cleaned up by itself." if is_test(relative) else ""
+                raise ToolError(f"This code may not use {', '.join(sorted(new - known))}.{hint}")
+            if missing := undefined(content) - lost:
+                raise ToolError(f"{relative} uses {', '.join(sorted(missing))}, but nothing defines it there. Import or define it in the same scope.")
         newline = "\r\n" if old and b"\r\n" in old else "\n"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content.replace("\r\n", "\n").replace("\n", newline).encode("utf-8"))

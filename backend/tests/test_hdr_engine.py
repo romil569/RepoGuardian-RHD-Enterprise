@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from app.services.hdr_engine import FIX, JUDGE, LOOK, SORT, TEST, Engine, EngineError, OllamaModel, parse
-from app.services.hdr_tools import HDR, ToolError, Workspace
+from app.services.hdr_tools import HDR, ToolError, Workspace, undefined
 
 GOOD_TEST = "import sys\nsys.path.insert(0, 'src')\nfrom calc import half\n\n\ndef test_half():\n    assert half(4) == 2\n"
 GOOD_EDIT = {"path": "src/calc.py", "old": "    return value / 3", "new": "    return value / 2"}
@@ -217,3 +217,29 @@ def test_ollama_reply_is_read_and_stop_cuts_it_off() -> None:
         server.shutdown()
     with pytest.raises(EngineError, match="connection to Ollama was lost"):
         OllamaModel("m", "http://127.0.0.1:9").ask(messages, LOOK, lambda: None)
+
+
+def test_a_broken_import_cannot_be_fixed_by_removing_a_name_that_is_used(box) -> None:
+    clone, path = box
+    (clone / "src/view.py").write_text("from .calcs import half\n\n\ndef show(value):\n    return half(value)\n", encoding="utf-8", newline="\n")
+    git(clone, "add", "-A")
+    git(clone, "commit", "-qm", "y")
+    space = Workspace(clone)
+    with pytest.raises(ToolError, match="uses half"):
+        space.edit("src/view.py", "from .calcs import half\n", "")
+    space.edit("src/view.py", "from .calcs import half", "from .calc import half")
+
+
+@pytest.mark.parametrize(("code", "names"), [
+    ("def test_a():\n    EMMA = 1\n    assert EMMA\n\ndef test_b():\n    assert EMMA\n", {"EMMA"}),
+    ("import os\nX = [y for y in range(3)]\n\nclass A:\n    z = 1\n    w = z\n\n    def f(self, *a, **k):\n        def g():\n            return self, a, k, X, os, __class__\n        return g\n", set()),
+    ("def f():\n    global N\n    N = 1\n\ndef g():\n    try:\n        return N\n    except NameError as e:\n        return e, __file__\n", set()),
+    ("from os import *\npath\n", set()),
+])
+def test_names_that_nothing_defines_are_found(code: str, names: set[str]) -> None:
+    assert undefined(code) == names
+
+
+def test_no_file_of_this_app_is_flagged_by_mistake() -> None:
+    root = Path(__file__).resolve().parents[1]
+    assert not {str(path): found for path in root.joinpath("app").rglob("*.py") if (found := undefined(path.read_text(encoding="utf-8")))}

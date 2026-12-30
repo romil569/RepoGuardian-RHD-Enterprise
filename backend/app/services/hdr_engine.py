@@ -387,9 +387,13 @@ This new test fails now:
 
 {failing[-1800:]}
 
+Files in the repository:
+{self._files()}
+
 Fix the cause with the smallest change.
 - edits: each has path, old and new. old is copied exactly from the file, whole lines, without line numbers. It must match one place only. new replaces it.
 - To make a new file, leave old empty.
+- A broken import usually has a wrong name. Point it at the right file. Do not remove an import that the code still uses.
 - Do not change tests or configuration.
 - commit_message: one line. risk: what could still go wrong, one sentence."""}]
         for _ in range(FIX_REPLIES):
