@@ -290,6 +290,8 @@ class GitHubRestService:
         # This endpoint mixes pull requests in, so they are filtered while paging.
         params = {"state": state, "sort": "updated", "direction": "desc"} | ({"since": since} if since else {})
         rows = self._paginate(f"{self._repo_path(full_name)}/issues", params, limit, keep=lambda item: "pull_request" not in item)
+        if not rows and not since and self._request(self._repo_path(full_name)).get("has_issues") is False:
+            raise GitHubFeatureDisabledError("Issues are turned off in the repository's GitHub settings")
         return [_issue(item) for item in rows]
 
     def get_issue(self, full_name: str, number: int) -> dict[str, Any]:
@@ -319,7 +321,14 @@ class GitHubRestService:
     def get_pull_requests(self, full_name: str, state: str = "all", limit: int = 100, since: str | None = None) -> list[dict[str, Any]]:
         params = {"state": state, "sort": "updated", "direction": "desc"}
         stop = (lambda item: str(item.get("updated_at") or "") < since) if since else None
-        return [_pull_request(item) for item in self._paginate(f"{self._repo_path(full_name)}/pulls", params, limit, stop=stop)]
+        path = self._repo_path(full_name)
+        try:
+            return [_pull_request(item) for item in self._paginate(f"{path}/pulls", params, limit, stop=stop)]
+        except GitHubNotFoundError:
+            # GitHub answers 404 here when the repository exists but its pull requests are turned off.
+            if self._request(path).get("has_pull_requests") is False:
+                raise GitHubFeatureDisabledError("Pull requests are turned off in the repository's GitHub settings") from None
+            raise
 
     def get_pull_request(self, full_name: str, number: int) -> dict[str, Any]:
         return _pull_request(self._request(f"{self._repo_path(full_name)}/pulls/{int(number)}"))

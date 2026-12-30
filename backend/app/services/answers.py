@@ -126,6 +126,8 @@ def _coverage_gaps(repo: Repository, out: AnswerBuilder) -> None:
     coverage = (repo.sync_state or {}).get("coverage") or {}
     capped = [kind.replace("_", " ") for kind, row in coverage.items() if isinstance(row, dict) and row.get("limit_reached") and row.get("limit")]
     missing_open = [kind.replace("_", " ") for kind, row in coverage.items() if isinstance(row, dict) and row.get("open_limit_reached")]
+    if off := [name for key, name in (("issues_disabled", "Issues"), ("pull_requests_disabled", "Pull requests")) if (repo.sync_state or {}).get(key)]:
+        out.unknowns.append(f"{' and '.join(off).capitalize()} are turned off on GitHub for this repository, so there was nothing to read.")
     if missing_open:
         out.unknowns.append(f"Not all open {' and '.join(missing_open)} were read because a limit was reached, so the counts here are too low.")
     if older := [kind for kind in capped if kind not in missing_open]:

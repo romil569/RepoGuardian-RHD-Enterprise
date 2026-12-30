@@ -110,3 +110,21 @@ def test_fabricated_evidence_is_rejected(db_session):
     )
     assert valid == []
     assert len(rejected) == 1
+
+
+def test_a_repository_without_issues_and_pull_requests_still_gets_a_report(db_session):
+    from app.github.client import GitHubFeatureDisabledError
+    from app.services.report import build_report
+
+    class Off(FakeGitHub):
+        def get_repository_issues(self, *args, **kwargs):
+            raise GitHubFeatureDisabledError("off")
+
+        def get_pull_requests(self, *args, **kwargs):
+            raise GitHubFeatureDisabledError("off")
+
+    repo, _ = connect_repository(db_session, "owner/demo", Off())
+    sync_repository(db_session, repo.id, Off())
+    text = str(build_report(db_session, repo.id))
+    assert "Issues and pull requests are turned off on GitHub" in text
+    assert "0 open issues" not in text and "0 open pull requests" not in text

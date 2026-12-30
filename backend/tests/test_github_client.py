@@ -111,3 +111,13 @@ def test_the_reading_client_cannot_write():
         service.add_issue_label("o/r", 1, "bug")
     with pytest.raises(github.GitHubServiceError):
         service.post_issue_comment("o/r", 1, "hello")
+
+
+def test_features_that_are_turned_off_are_not_a_missing_repository():
+    with pytest.raises(github.GitHubFeatureDisabledError):
+        Scripted(error(404), {"has_pull_requests": False}).get_pull_requests("o/r")
+    with pytest.raises(github.GitHubFeatureDisabledError):
+        Scripted([], {"has_issues": False}).get_repository_issues("o/r")
+    with pytest.raises(github.GitHubNotFoundError):
+        Scripted(error(404), {"has_pull_requests": True}).get_pull_requests("o/r")
+    assert Scripted([], {"has_issues": True}).get_repository_issues("o/r") == []

@@ -144,6 +144,8 @@ def _health(db: Session, out: ReportBuilder) -> None:
     repo, health = out.repo, repository_health(db, out.repo.id)
     signals, coverage = health["signals"], (out.repo.sync_state or {}).get("coverage") or {}
     for kind, noun, page, opened, stale in (("issues", "issue", "issues", "open_issue_count", "stale_issue_count"), ("pull_requests", "pull request", "pulls", "open_pr_count", "stale_pr_count")):
+        if (repo.sync_state or {}).get(f"{kind}_disabled"):
+            continue  # "0 open issues" would sound like good news
         number = int(signals[opened])
         partial = "at least " if (coverage.get(kind) or {}).get("open_limit_reached") else ""
         out.add("health", FACT, f"There {'is' if number == 1 else 'are'} {partial}{count(number, f'open {noun}')}.", out.page(f"Open {noun}s", page))

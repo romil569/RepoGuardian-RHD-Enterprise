@@ -244,7 +244,12 @@ class RepositorySync:
 
     def pull_requests(self) -> dict[str, int]:
         since, limit = self._since("pull_requests"), self.limits["pull_requests"]
-        items, complete = self._read("pull_requests", self.github.get_pull_requests)
+        try:
+            items, complete = self._read("pull_requests", self.github.get_pull_requests)
+            self.state["pull_requests_disabled"] = False
+        except GitHubFeatureDisabledError:
+            self.state["pull_requests_disabled"] = True
+            items, complete = [], None
         existing = {row.github_pr_number: row for row in self.db.query(PullRequest).filter_by(repository_id=self.repo.id)}
         counts = {"pull_requests_added": 0, "pull_requests_updated": 0}
         for item in items:
