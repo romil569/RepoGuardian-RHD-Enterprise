@@ -278,7 +278,12 @@ def test_fix_with_proof(box: Box) -> None:
     box.run("reproduce", "ISSUE-1", *TARGET)
     assert "Nothing but the test" in box.run("finish", "ISSUE-1", "--message", "Fix half", ok=False)
     box.file("src/calc.py", "def half(value):\n    return value / 2\n")
-    assert "is fixed on hdr/issue-1" in box.run("finish", "ISSUE-1", "--message", "Fix half")
+    out = box.run("finish", "ISSUE-1", "--message", "Fix half")
+    assert "+    return value / 2" in out and "+def test_half():" in out and "Nothing is committed yet" in out
+    assert box.head() == box.handoff["commit"] and box.result()["status"] == "IN_PROGRESS" and box.result()["commit"] is None
+    assert "not approved" in box.run("commit", "ISSUE-1", ok=False)
+    box.say("HDR COMMIT ISSUE-1")
+    assert "committed on hdr/issue-1" in box.run("commit", "ISSUE-1")
     done = box.result()
     assert done["status"] == "FIXED" and done["test"]["before_exit"] == 1 and done["test"]["after_exit"] == 0 and done["commit"]
     assert box.git("rev-parse", "--abbrev-ref", "HEAD").strip() == "main" and box.git("log", "--oneline", "main").count("\n") == 1
@@ -339,7 +344,45 @@ def test_docs_fix_shows_the_diff_and_runs_no_code(box: Box) -> None:
     box.run("start", "ISSUE-3")
     box.file("README.md", "# Calc\n\nIt halves numbers.\n")
     assert "+It halves numbers." in box.run("finish-docs", "ISSUE-3", "--message", "Fix typo")
+    assert "not approved" in box.run("commit", "ISSUE-3", ok=False)
+    box.say("HDR COMMIT ISSUE-3")
+    box.run("commit", "ISSUE-3")
     assert box.result("ISSUE-3")["status"] == "DOCS_FIXED" and "+It halves" in box.result("ISSUE-3")["diff"]
+
+
+def docs_ready(box: Box) -> None:
+    box.planned()
+    box.say("HDR APPROVE ISSUE-3")
+    box.run("start", "ISSUE-3")
+    box.file("README.md", "# Calc\n\nIt halves numbers.\n")
+    box.run("finish-docs", "ISSUE-3", "--message", "Fix typo")
+
+
+def test_a_commit_cannot_be_approved_early_or_for_another_finding(box: Box) -> None:
+    box.planned()
+    assert box.say("HDR COMMIT ISSUE-3")["decision"] == "block"
+    docs_ready(box)
+    for text in ("HDR COMMIT ISSUE-1", "HDR COMMIT ISSUE-3\nHDR APPROVE ISSUE-1", "HDR APPROVE ISSUE-3"):
+        box.say(text)
+        assert "not approved" in box.run("commit", "ISSUE-3", ok=False), text
+
+
+@pytest.mark.parametrize("name", ["README.md", "extra.md"])
+def test_a_change_after_the_yes_is_not_committed(box: Box, name: str) -> None:
+    docs_ready(box)
+    box.say("HDR COMMIT ISSUE-3")
+    box.file(name, "something else\n")
+    assert "not the one that was approved" in box.run("commit", "ISSUE-3", ok=False)
+    assert box.head() == box.handoff["commit"]
+    box.run("finish-docs", "ISSUE-3", "--message", "Fix typo")
+    assert "not approved" in box.run("commit", "ISSUE-3", ok=False)
+
+
+def test_a_refused_change_is_kept_as_a_patch_and_the_clone_is_clean(box: Box) -> None:
+    docs_ready(box)
+    box.run("stop", "ISSUE-3", "--reason", "The person said no")
+    assert box.result("ISSUE-3")["status"] == "STOPPED" and not box.git("status", "--porcelain") and box.git("rev-parse", "--abbrev-ref", "HEAD").strip() == "main"
+    assert "It halves numbers" in (box.folder / "unfinished-issue-3.patch").read_text()
 
 
 def test_a_credential_is_never_committed(box: Box) -> None:

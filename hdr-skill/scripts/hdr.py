@@ -6,8 +6,9 @@
     hdr.py plan HANDOFF                     checks draft-plan.json, saves and prints the plan
     hdr.py start HANDOFF ID                 opens a branch for one approved finding
     hdr.py reproduce HANDOFF ID -- COMMAND  the new test must fail before the fix
-    hdr.py finish HANDOFF ID --message M    same test passes, nothing else broke: commit
+    hdr.py finish HANDOFF ID --message M    same test passes, nothing else broke: show the diff and wait
     hdr.py finish-docs HANDOFF ID --message M
+    hdr.py commit HANDOFF ID                commits exactly the change that the person approved
     hdr.py stop HANDOFF ID --reason R [--not-reproduced]
     hdr.py report HANDOFF                   writes hdr-report.md from the recorded results
 
@@ -157,7 +158,7 @@ class Run:
         for entry in self.plan.get("findings", []):
             done = work.get(entry["id"]) or {}
             rows.append({key: entry.get(key) for key in ("id", "source", "title", "category", "reason", "file", "line", "proof", "certainty")} | {
-                "status": done.get("status", "PLANNED"), "branch": done.get("branch"), "commit": done.get("commit"), "files_changed": done.get("files") or [], "test": done.get("test"), "diff": done.get("diff"), "note": done.get("note")})
+                "status": done.get("status", "PLANNED"), "branch": done.get("branch"), "commit": done.get("commit"), "files_changed": done.get("files") or [], "test": done.get("test"), "diff": done.get("diff"), "note": "Checked. The change waits for your yes before the commit." if done.get("ready") else done.get("note")})
         write(self.folder / "hdr-result.json", {
             "schema": RESULT, "handoff_id": self.handoff["handoff_id"], "handoff_checksum": self.handoff["checksum"], "repository": self.handoff["repository"]["full_name"], "stage": stage,
             "updated_at": datetime.now(timezone.utc).isoformat(), "clone": {"commit": self.state.get("head"), "changed_since_report": self.state.get("drift")}, "warnings": self.state.get("warnings") or [], "findings": rows})
@@ -452,17 +453,49 @@ def check_tests_intact(run: Run) -> None:
         raise Stop("A test is being skipped or narrowed. That is not a fix.")
 
 
-def commit(run: Run, entry: dict, files: list[str], message: str) -> None:
+def ready(run: Run, entry: dict, files: list[str], message: str, result: dict) -> None:
+    """Shows the checked change and stops. Only cmd_commit commits, after the person approves this exact change."""
     subject = clean(message, 2000).strip()
     if not subject:
         raise Stop("A commit message is needed.")
     if SECRETS.search(run.git("diff", "HEAD") + "".join((run.clone / name).read_text(encoding="utf-8", errors="replace") for name in files if (run.clone / name).is_file())):
         raise Stop("A changed file contains text shaped like a credential. Nothing was committed.")
-    run.git("add", "--", *files)
-    run.git("commit", "-m", subject)
+    run.git("add", "-N", "--", *files)  # so that new files are in the diff
+    diff = run.git("diff", "--no-ext-diff", "HEAD")
+    run.git("reset", "-q")
+    waiting = {"files": files, "message": subject, "head": run.git("rev-parse", "HEAD").strip(), "result": result}
+    run.work(entry)["ready"] = waiting | {"print": change_print(run, waiting)}
+    run.save_state()
+    run.save_result("WORKING")
+    print(clean(diff, 60000))
+    if len(diff) > 60000:
+        print(f"The diff is longer than this. `git diff` in {run.clone} shows all of it.")
+    print(f"\nCommit message: {subject}")
+    print("\nSTOP. Nothing is committed yet. The change above waits for the person.")
+    print(f"To commit it on the local branch {run.work(entry)['branch']}, send only this line: HDR COMMIT {entry['id']}")
+    print("To drop it, ask to stop this finding. The change is then kept as a patch file.")
+
+
+def change_print(run: Run, waiting: dict) -> str:
+    return hashlib.sha256(json.dumps([waiting["head"], waiting["message"], waiting["files"], run.fingerprint(waiting["files"])]).encode("utf-8")).hexdigest()
+
+
+def cmd_commit(run: Run, args: argparse.Namespace) -> None:
+    entry = run.active(args.id)
     work = run.work(entry)
-    work.update(commit=run.git("rev-parse", "HEAD").strip(), files=files, diff=clean(run.git("show", "--format=", "--no-ext-diff", "HEAD"), 20000))
+    waiting = work.get("ready")
+    if not waiting:
+        raise Stop("No checked change is waiting. Run finish or finish-docs first.")
+    if (run.guard.get("commits") or {}).get(entry["id"]) != waiting["print"]:
+        raise Stop(f"This change is not approved. The person reads the diff and sends: HDR COMMIT {entry['id']}")
+    if run.changed("HEAD") != waiting["files"] or run.git("rev-parse", "HEAD").strip() != waiting["head"] or change_print(run, waiting) != waiting["print"]:
+        raise Stop("The change is not the one that was approved. Nothing was committed. Run finish again and show the new diff.")
+    run.git("add", "--", *waiting["files"])
+    run.git("commit", "-m", waiting["message"])
+    del work["ready"]
+    work.update(waiting["result"], commit=run.git("rev-parse", "HEAD").strip(), files=waiting["files"], diff=clean(run.git("show", "--format=", "--no-ext-diff", "HEAD"), 20000))
     close(run)
+    print(f"{entry['id']}: committed on {work['branch']}, commit {work['commit'][:7]}. Nothing was pushed.")
 
 
 def close(run: Run) -> None:
@@ -475,6 +508,8 @@ def close(run: Run) -> None:
 def cmd_finish(run: Run, args: argparse.Namespace) -> None:
     entry = run.active(args.id)
     work = run.work(entry)
+    work.pop("ready", None)  # an earlier diff can no longer be approved
+    run.save_state()
     before = work.get("before")
     if not before:
         raise Stop("There is no recorded failing test yet. Run reproduce first.")
@@ -499,9 +534,9 @@ def cmd_finish(run: Run, args: argparse.Namespace) -> None:
     files = run.changed("HEAD")
     if extra := set(files) & {*after["left_files"], *suite["left_files"]}:
         raise Stop(f"The test run left files in the clone: {', '.join(sorted(extra)[:5])}. Nothing was committed.")
-    work.update(status="FIXED", test={"command": before["command"], "before_exit": before["exit_code"], "before_summary": before["summary"], "after_exit": after["exit_code"], "after_summary": after["summary"], "suite_command": suite["command"], "suite_before_exit": base["exit_code"], "suite_before_summary": base["summary"], "suite_after_exit": suite["exit_code"], "suite_after_summary": suite["summary"]})
-    commit(run, entry, files, args.message)
-    print(f"{entry['id']} is fixed on {work['branch']}, commit {work['commit'][:7]}. The new test failed before and passes now. All tests: {suite['summary'] or 'exit code ' + str(suite['exit_code'])}. Nothing was pushed.")
+    result = {"status": "FIXED", "test": {"command": before["command"], "before_exit": before["exit_code"], "before_summary": before["summary"], "after_exit": after["exit_code"], "after_summary": after["summary"], "suite_command": suite["command"], "suite_before_exit": base["exit_code"], "suite_before_summary": base["summary"], "suite_after_exit": suite["exit_code"], "suite_after_summary": suite["summary"]}}
+    print(f"{entry['id']}: the new test failed before and passes now. All tests: {suite['summary'] or 'exit code ' + str(suite['exit_code'])}.\n")
+    ready(run, entry, files, args.message, result)
 
 
 def cmd_finish_docs(run: Run, args: argparse.Namespace) -> None:
@@ -509,16 +544,13 @@ def cmd_finish_docs(run: Run, args: argparse.Namespace) -> None:
     files = run.changed("HEAD")
     if not files or not all(DOC.search(name) and not NOT_DOC.search(name) for name in files):
         raise Stop(f"finish-docs is only for documentation. Changed now: {', '.join(files) or 'nothing'}")
-    work = run.work(entry)
-    work.update(status="DOCS_FIXED")
-    commit(run, entry, files, args.message)
-    print(work["diff"])
-    print(f"{entry['id']}: documentation changed on {work['branch']}, commit {work['commit'][:7]}. The diff is above. Nothing was pushed.")
+    ready(run, entry, files, args.message, {"status": "DOCS_FIXED"})
 
 
 def cmd_stop(run: Run, args: argparse.Namespace) -> None:
     entry = run.active(args.id)
     work = run.work(entry)
+    work.pop("ready", None)
     if run.changed("HEAD"):
         run.git("add", "-A")
         patch = run.folder / f"unfinished-{entry['id'].lower()}.patch"
@@ -534,7 +566,7 @@ def cmd_report(run: Run, args: argparse.Namespace) -> None:
     if not run.plan:
         raise Stop("There is no plan yet.")
     if run.state.get("active"):
-        raise Stop(f"{run.state['active']} is still open. Finish or stop it first.")
+        raise Stop(f"{run.state['active']} is still open. Commit or stop it first.")
     path = run.folder / "draft-report.json"
     words, work = (read(path, "draft-report.json") if path.exists() else {}), run.state.get("work") or {}
     lines = [f"# HDR report: {run.handoff['repository']['full_name']}", "", f"Clone at {run.plan['commit'][:7]}. Nothing was pushed, and nothing was written to GitHub.", ""]
@@ -580,7 +612,7 @@ def main() -> int:
         argv, command = argv[: argv.index("--")], argv[argv.index("--") + 1 :]
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="step", required=True)
-    for name in ("check", "show", "plan", "start", "reproduce", "finish", "finish-docs", "stop", "report"):
+    for name in ("check", "show", "plan", "start", "reproduce", "finish", "finish-docs", "commit", "stop", "report"):
         sub = commands.add_parser(name)
         sub.add_argument("handoff")
         if name not in {"check", "plan", "report"}:

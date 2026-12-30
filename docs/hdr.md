@@ -24,7 +24,8 @@ HDR is optional. RepoGuardian works without it.
 2. Clone the repository with the command that the page shows, and install what its tests need. HDR installs nothing.
 3. In the clone, run the HDR command from the page. HDR sorts the findings, shows a plan and stops.
 4. To approve, send only the lines it gives you, such as `HDR APPROVE ISSUE-10` and `HDR RUN TESTS`.
-5. Read `hdr-report.md` and the local branch. HDR never pushes. Publishing is up to you.
+5. HDR shows the diff of each fix and waits. Send `HDR COMMIT ISSUE-10` to commit it on its local branch, or ask HDR to stop that finding.
+6. Read `hdr-report.md` and the local branch. HDR never pushes. Publishing is up to you.
 
 ## Two modes
 
@@ -59,9 +60,10 @@ RHD never waits for HDR. The handoff is made after the report is saved. If it fa
 
 ## What protects you
 
-- Only a message made up of `HDR APPROVE <IDs>` or `HDR RUN TESTS` lines approves anything. Other text cannot, wherever it comes from.
+- Only a message made up of `HDR APPROVE <IDs>`, `HDR RUN TESTS` or `HDR COMMIT <ID>` lines approves anything. Other text cannot, wherever it comes from.
 - A Claude Code hook refuses edits, branches, commits, network tools and other programs until then. It also refuses pushes at all times. If the hook does not run, HDR's scripts stop.
 - HDR's script, not the model, runs the tests, compares the results and makes the commit.
+- Every commit needs its own yes. The yes is tied to the exact change that was shown: if a file or the message changes afterwards, HDR refuses to commit.
 
 ## Limits
 

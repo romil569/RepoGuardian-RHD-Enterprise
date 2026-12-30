@@ -27,7 +27,7 @@ Speak in the language the person uses, in short and simple sentences.
 4. **Never weaken, skip or delete a test.**
 5. **Never open files that hold secrets, or repeat a secret.** Describe security findings in general terms: no exploit steps, no exposed value, in the plan, the commit or the report.
 6. **Never install anything.** If something is missing, name it and let the person decide.
-7. **Never say "fixed" unless `finish` or `finish-docs` said so.**
+7. **Never say "fixed" until `commit` said so.**
 
 ## 1. Check
 
@@ -81,9 +81,11 @@ Run `HDR plan "<handoff>"`. Correct what it rejects. Then show the person the pl
 2. Write a test that fails because of the bug, in a new test or a new test file. Change nothing else yet.
 3. `HDR reproduce "<handoff>" <ID> -- python -m pytest tests/test_x.py::test_name`. The command starts with the plan's test command. Check that it fails for the reported reason, not because of a typo.
 4. Make the smallest fix. No refactoring and no unrelated changes.
-5. `HDR finish "<handoff>" <ID> --message "..."`. It runs the new test and all tests, then commits locally. The message is one line, without a `Co-Authored-By` line, here and in `finish-docs`.
+5. `HDR finish "<handoff>" <ID> --message "..."`. It runs the new test and all tests, prints the diff and stops. It does not commit. The message is one line, without a `Co-Authored-By` line, here and in `finish-docs`.
+6. Show the person the whole diff, the test result and the line `HDR COMMIT <ID>`, and **end your turn**. Every fix needs its own yes.
+7. After the person sends that line: `HDR commit "<handoff>" <ID>`. If they want a change, edit and run `finish` again. If they do not want the fix, run `HDR stop`.
 
-For documentation, run `start`, make the edit, then `HDR finish-docs "<handoff>" <ID> --message "..."`, and show the diff.
+For documentation, run `start`, make the edit, then `HDR finish-docs "<handoff>" <ID> --message "..."`. Steps 6 and 7 are the same.
 
 If the bug cannot be reproduced: `HDR stop "<handoff>" <ID> --not-reproduced --reason "..."`. After three failed attempts: `HDR stop "<handoff>" <ID> --reason "..."` with what you tried. Then go on with the next approved finding.
 

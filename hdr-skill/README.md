@@ -20,7 +20,8 @@ A Claude Code plugin that takes the findings of a RepoGuardian report and fixes 
    ```
 
    The second line lets the repository's own tests run on your computer. A code fix needs it. A docs fix does not.
-5. Each fix gets its own local branch, such as `hdr/issue-10`. `hdr-report.md` in the handoff folder has the proof and a draft pull request text.
+5. After each fix, HDR shows the diff and the test result, and waits. Nothing is committed until you send `HDR COMMIT ISSUE-10` for that fix.
+6. Each fix gets its own local branch, such as `hdr/issue-10`. `hdr-report.md` in the handoff folder has the proof and a draft pull request text.
 
 `--plugin-dir` is needed. It also loads the safety guard, and HDR stops without it.
 

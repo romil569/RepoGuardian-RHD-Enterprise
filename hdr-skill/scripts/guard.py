@@ -25,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 PLUGIN = HERE.parent
 ACTIVATE = re.compile(r"^\s*/hdr:fix\s+(.+?)\s*$", re.S)
 APPROVE = re.compile(r"^HDR APPROVE((?:[ ,]+[A-Z]+-[A-Za-z0-9]+)+)$", re.I)
+COMMIT = re.compile(r"^HDR COMMIT[ ]+([A-Z]+-[A-Za-z0-9]+)$", re.I)
 TESTS = re.compile(r"^HDR RUN TESTS$", re.I)
 READ_TOOLS = {"Read": "file_path", "Grep": "path", "Glob": "path", "LS": "path"}
 EDIT_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
@@ -94,7 +95,7 @@ def on_prompt(event: dict) -> None:
     if not where:
         return None
     lines = [line.strip() for line in prompt.splitlines() if line.strip()]
-    if not lines or not all(APPROVE.match(line) or TESTS.match(line) for line in lines):
+    if not lines or not all(APPROVE.match(line) or TESTS.match(line) or COMMIT.match(line) for line in lines):
         return None
     folder = Path(where)
     guard, plan = load(folder / "guard.json"), load(folder / "plan.json")
@@ -102,6 +103,8 @@ def on_prompt(event: dict) -> None:
         return block_prompt("Another HDR session has taken over this handoff. Run the /hdr:fix command again.")
     if not plan:
         return block_prompt("There is no plan yet, so nothing can be approved.")
+    if any(COMMIT.match(line) for line in lines):
+        return approve_commit(folder, guard, plan, lines)
     allowed = {item["id"].upper(): item["id"] for item in plan["findings"] if item["category"] in {"FIXABLE", "NEEDS_DECISION"}}
     chosen = [name.upper() for line in lines if (found := APPROVE.match(line)) for name in re.split(r"[ ,]+", found.group(1).strip(" ,"))]
     if unknown := [name for name in chosen if name not in allowed]:
@@ -113,6 +116,20 @@ def on_prompt(event: dict) -> None:
     save(folder / "guard.json", guard)
     command = " ".join(plan.get("test_command") or []) or "none"
     return note(f"HDR guard recorded the person's approval. Approved: {', '.join(guard['approved']) or 'none'}. Running this repository's tests ({command}): {'allowed' if guard['tests'] else 'not allowed'}.")
+
+
+def approve_commit(folder: Path, guard: dict, plan: dict, lines: list[str]) -> None:
+    """Records a yes for one change that was already shown. The checksum ties it to that change only."""
+    state = load(folder / "state.json")
+    active = str(state.get("active") or "")
+    waiting = ((state.get("work") or {}).get(active) or {}).get("ready")
+    if len(lines) != 1 or not waiting or COMMIT.match(lines[0]).group(1).upper() != active.upper():
+        return block_prompt("Nothing was approved. " + (f"Only {active} waits for a commit. Send one line: HDR COMMIT {active}" if waiting else "No checked change is waiting for a commit."))
+    if guard.get("plan") != plan["checksum"]:
+        return block_prompt("Nothing was approved. The plan changed.")
+    guard["commits"] = {active: waiting["print"]}
+    save(folder / "guard.json", guard)
+    return note(f"HDR guard recorded the person's approval to commit the change for {active} that was shown.")
 
 
 def refuse(text: str) -> None:
