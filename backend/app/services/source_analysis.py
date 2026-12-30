@@ -34,12 +34,12 @@ DOC_EXTENSIONS = {".md", ".mdx", ".rst", ".txt"}
 MANIFEST_NAMES = {"package.json", "requirements.txt", "pyproject.toml", "go.mod", "cargo.toml", "pom.xml", "build.gradle", "gemfile", "composer.json", "dockerfile", "docker-compose.yml", "docker-compose.yaml", "vercel.json", "makefile"}
 SKIPPED_PARTS = IGNORED_DIRS | {"third_party", ".next", "target", "out", "generated", "__snapshots__", "site-packages"}
 SKIPPED_FILES = re.compile(r"(?:\.min\.(?:js|css)|\.d\.ts|\.lock|-lock\.(?:json|yaml)|\.map|_pb2\.py|\.pb\.go)$", re.I)
-TEST_RE = re.compile(r"(?:^|/)(?:tests?|__tests__|specs?|e2e|testdata|fixtures?)(?:/|$)|(?:^|/)test_[^/]+$|[._](?:test|spec)\.[a-z]+$|_test\.(?:go|py)$", re.I)
+TEST_RE = re.compile(r"(?:^|/)(?:tests?|__tests__|specs?|e2e|testdata|fixtures?)(?:/|$)|(?:^|/)test_[^/]+$|[._](?:test|spec)\.[a-z]+$|\.test-d\.ts$|_test\.(?:go|py)$", re.I)
 EXAMPLE_RE = re.compile(r"(?:^|/)(?:examples?|samples?|demos?)/", re.I)
 SENSITIVE_FILE = re.compile(r"(?:^|/)(?:\.env(?:\.(?:local|production|prod))?|id_rsa|id_ed25519|[^/]+\.(?:pem|key|p12|pfx|keystore))$", re.I)
 SPECIFIC_SECRETS = [(name, pattern) for name, pattern in SECRET_PATTERNS if name not in {"generic_api_key", "url_credentials", "jwt"}]
 REQUIREMENTS_FILE = re.compile(r"^requirements[\w.-]*\.txt$")
-TODO_RE = re.compile(r"(?:#|//|/\*|\*|<!--)\s*(TODO|FIXME|HACK|XXX)\b[:( ]*(.{0,120})")
+TODO_RE = re.compile(r"(?:(?:^|\s)(?:#+|//+!?|/\*+|<!--|--)|^\s*\*)\s*(TODO|FIXME|HACK|XXX)\b(?!\.\w)[:( ]*(.{0,120})")
 
 # Directory name -> role. A role is an interpretation of the name, and is labelled as such.
 ROLES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
@@ -285,7 +285,7 @@ def _hygiene(paths: list[str]) -> dict[str, str | None]:
 
     return {
         "readme": first(r"^readme(?:\.\w+)?$"),
-        "license": first(r"^(?:licen[cs]e|copying)(?:\.\w+)?$"),
+        "license": first(r"^(?:un)?(?:licen[cs]es?|copying)(?:[-_.][\w.-]+)?$|^licenses/"),
         "contributing": first(r"^(?:\.github/|docs/)?contributing\.\w+$"),
         "security_policy": first(r"^(?:\.github/|docs/)?security\.\w+$"),
         "changelog": first(r"^(?:docs/)?(?:changelog|changes|history|releases)(?:\.\w+)?$"),
@@ -454,7 +454,7 @@ def _resolve_js(path: str, spec: str, files: set[str]) -> str | None:
         return None
     for base in bases:
         stripped = re.sub(r"\.(?:js|jsx|mjs)$", "", base)
-        for candidate in (base, *(f"{stripped}{ext}" for ext in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".vue", ".svelte")), *(f"{base}/index{ext}" for ext in (".ts", ".tsx", ".js", ".jsx"))):
+        for candidate in (base, *(f"{stripped}{ext}" for ext in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".vue", ".svelte")), *(f"{'' if base == '.' else base + '/'}index{ext}" for ext in (".ts", ".tsx", ".js", ".jsx"))):
             if candidate in files:
                 return candidate
     return None

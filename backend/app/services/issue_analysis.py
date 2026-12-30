@@ -42,7 +42,7 @@ SECURITY_RULES: tuple[tuple[str, float, re.Pattern[str]], ...] = tuple(
         ("KNOWN_CVE", 0.5, r"\bCVE-\d{4}-\d{4,}\b|\bGHSA(?:-[a-z0-9]{4}){3}\b"),
         ("CREDENTIAL_EXPOSURE", 0.45, r"\b(?:api[ _-]?key|token|secret|password|credential|private key)s?\b.{0,40}\b(?:leak\w*|expos\w*|appears?|logged|in (?:the )?logs?|plain ?text|visible|printed)\b|\b(?:leak\w*|expos\w*)\b.{0,40}\b(?:api[ _-]?key|token|secret|password|credential)s?\b"),
         ("AUTHENTICATION_BYPASS", 0.45, r"\bauth(?:entication|orization)?[ -]bypass|\bbypass(?:es|ing)? (?:the )?(?:auth|login|permission)|\bprivilege escalation|\bwithout (?:being )?(?:authenticated|logged in|permission)"),
-        ("INJECTION_REPORT", 0.45, r"\b(?:sql|command|code|shell|template|header|ldap) injection|(?<![-\w])xss(?![-\w])|\bcross[- ]site (?:script|request)\w*|(?<![-\w])csrf(?![-\w]|\s+(?:tokens?|cookies?|headers?|middleware|protection|checks?|values?|fields?)\b)|\bssrf\b|\bpath traversal|\bdirectory traversal"),
+        ("INJECTION_REPORT", 0.45, r"\b(?:sql|command|code|shell|template|header|ldap) injection|(?<![-\w])xss(?![-\w])|\bcross[- ]site (?:script|request)\w*|(?<![-\w])csrf(?![-\w]|\s+(?:tokens?|cookies?|headers?|middleware|protection|checks?|values?|fields?)\b)|\bssrf\b|\bpath traversal|\bdirectory traversal (?:attack|vulnerab|exploit|flaw|bug|issue)"),
         ("RCE_INDICATOR", 0.5, r"\bremote code execution|\bRCE\b|\barbitrary code"),
         ("DEPENDENCY_VULNERABILITY", 0.4, r"\bvulnerab\w+ (?:dependenc|package|version|in )|\b(?:dependenc\w+|package) .{0,20}vulnerab"),
         ("DESCRIBED_ATTACK", 0.35, r"\battackers?\b.{0,30}\b(?:can|could|may|to|keeps?|gains?|reads?)\b|\battacker-(?:influenced|controlled|supplied)|\bman[- ]in[- ]the[- ]middle|\bMITM\b|\ballows? (?:an |any )?(?:attacker|anonymous|unauthenticated)|\bexploit(?:s|ed|able)?\b"),
@@ -292,6 +292,8 @@ def analyze_security(issue: Issue) -> dict[str, object]:
         for match in pattern.finditer(searched):
             if NEGATION.search(searched[max(0, match.start() - 60) : match.start()]):
                 continue  # "no secret exposure" is not a security report
+            if code == "CREDENTIAL_EXPOSURE" and re.search(r"\bnot\b|n't\b|\bhidden\b|\bmasked\b", match.group(0), re.I):
+                continue  # "the token is not shown" describes the opposite of a leak
             signals[code] = weight
             quotes.append(re.sub(r"\s+", " ", match.group(0)).strip()[:80])
             break
@@ -325,9 +327,11 @@ def mentions_release(issue: Issue, releases: Iterable[Release] = ()) -> bool:
     # Naming a release that was fine, in a report about a problem, says that a later one is not.
     if any(re.search(rf"\b(?:work(?:s|ed|ing)?|fine|not (?:seen|present|happen\w*|reproducible)|absent|no (?:issue|problem)s?)\b[^.!?\n]{{0,40}}(?<![\d.])v?{re.escape(version)}(?!\d|\.\d)", text, re.I) for version in known if "." in version):
         return True
-    return bool(RELEASE_WORDING.search(text)) or any("regression" in label.lower() for label in issue.labels or [])
+    return any(not NO_REGRESSION.search(text[max(0, match.start() - 40) : match.start()]) for match in RELEASE_WORDING.finditer(text)) or any("regression" in label.lower() for label in issue.labels or [])
 
 
+# "Neither is a regression" and "fixing this would cause a regression" do not report one.
+NO_REGRESSION = re.compile(r"\b(?:neither|not|no|never|isn't|without|would|could|might|cause|causing|avoid|prevent|risk)\b[^.!?\n]{0,30}$", re.I)
 KNOWN_GOOD = re.compile(r"(?<!stopped )(?<!not )(?<!longer )\b(?:work(?:s|ed|ing)?|fine|ok(?:ay)?|good|revert\w*|roll\w* back|downgrad\w*|last working|before|until|prior to)\b(?:(?!\b(?:but|after|since|broke|stopped|fails?|then)\b)[^.!?;\n]){0,30}$", re.I)
 
 

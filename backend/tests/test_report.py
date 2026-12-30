@@ -62,8 +62,77 @@ def test_judgments_are_never_called_facts(sample):
     ],
 )
 def test_a_thin_reason_is_no_risk(title, factors, weak):
-    item = {"title": title, "basis": "changed_files", "factors": [{"reason": reason, "basis": basis} for reason, basis in factors]}
+    item = {"title": title, "basis": "changed_files", "changed_files": [{"path": "src/a.py"}], "changed_file_count": 1, "factors": [{"reason": reason, "basis": basis} for reason, basis in factors]}
     assert bool(reports._weak_risk(item)) is weak
+
+
+def test_a_change_to_tests_only_is_no_risk():
+    item = {"title": "Split the tests", "basis": "changed_files", "changed_files": [{"path": "tests/a.rs"}, {"path": "docs/b.md"}], "changed_file_count": 2, "factors": [{"reason": "very large change", "basis": "size"}]}
+    assert reports._weak_risk(item)
+
+
+def test_two_reports_of_one_person_are_two_problems(sample):
+    db, repo_id = sample
+    before = [row["text"] for row in statements(build_report(db, repo_id)) if row["id"].startswith("duplicates")]
+    assert any("#9, #10" in text for text in before)
+    for issue in db.query(Issue).filter(Issue.repository_id == repo_id, Issue.github_issue_number.in_([9, 10])):
+        issue.author, issue.last_synced_at = "one-person", datetime.now(UTC)
+    db.commit()
+    assert not any("#9, #10" in row["text"] for row in statements(build_report(db, repo_id)))
+
+
+@pytest.mark.parametrize(
+    ("text", "state"),
+    [
+        ("Neither is a regression; both reproduce on main.", "NO_RELEASE_CORRELATION"),
+        ("I realize that fixing this would cause a regression, so make it an option.", "NO_RELEASE_CORRELATION"),
+        ("This is a regression, it used to work.", "POSSIBLE_POST_RELEASE_REGRESSION"),
+    ],
+)
+def test_a_regression_that_is_denied_is_not_reported(text, state):
+    from app.services.issue_analysis import release_regression
+
+    assert release_regression(Issue(title="Options are lost", body=text, labels=[]), [])["regression_state"] == state
+
+
+@pytest.mark.parametrize(
+    ("text", "high"),
+    [
+        ("Could the order of directory traversal be a setting?", False),
+        ("The value TOKEN=12345 is present but not visible.", False),
+        ("The API token is visible in the logs.", True),
+        ("A directory traversal vulnerability lets anyone read /etc/passwd.", True),
+    ],
+)
+def test_ordinary_words_are_not_security_reports(text, high):
+    from app.services.issue_analysis import analyze_security
+
+    assert (analyze_security(Issue(title="Question", body=text, labels=[]))["security_state"] != "LOW_SECURITY_SIGNAL") is high
+
+
+def test_files_are_read_as_their_names_say():
+    from app.services.source_analysis import _hygiene, _resolve_js, _todos
+
+    assert _hygiene(["LICENSE-MIT", "LICENSE-APACHE"])["license"] and _hygiene(["src/license.py"])["license"] is None
+    assert _resolve_js("tests/a.test.js", "../", {"index.js"}) == "index.js"
+    text = {"a.rs": 'let colors = "*TODO.txt=1:*TODO=1";\n// TODO: one\nx(); // FIXME two\n'}
+    assert _todos(text)["count"] == 2
+
+
+def test_reply_speed_ignores_issues_whose_first_answer_was_not_read(sample):
+    from app.db.models import Comment, Repository
+    from app.services.advanced_intelligence import first_response_hours
+
+    db, repo_id = sample
+    issues = db.query(Issue).filter_by(repository_id=repo_id).all()
+    everything = first_response_hours(db, repo_id, issues)
+    repo = db.get(Repository, repo_id)
+    repo.sync_state = {**(repo.sync_state or {}), "coverage": {"comments": {"limit": 500, "limit_reached": True}}}
+    newest = max(issue.created_at for issue in issues)
+    for comment in db.query(Comment).filter_by(repository_id=repo_id):
+        comment.created_at = comment.updated_at = newest.replace(year=newest.year + 1)
+    db.commit()
+    assert everything and first_response_hours(db, repo_id, issues) == []
 
 
 def test_authors_and_schema_modules_are_not_sensitive_files():

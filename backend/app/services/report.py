@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import UTC, datetime
+from itertools import combinations
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -27,6 +28,7 @@ from app.services.issue_analysis import as_utc
 from app.services.pr_intelligence import open_pr_risks
 from app.services.rhd import top_actions
 from app.services.security_intelligence import without_secrets
+from app.services.source_analysis import TEST_RE
 from app.services.triage import duplicate_clusters, open_triage, triage_repository
 
 SCHEMA = "repoguardian-report/1"
@@ -88,6 +90,7 @@ class ReportBuilder:
 # Wording that a report states about an issue or a pull request, where the shared rules use a broader phrase.
 REASONS = {"affects users": "looks like a bug"}
 DOCS_TITLE = re.compile(r"^docs?\b|\btypos?\b", re.I)
+DOCS_PATH = re.compile(r"\.(?:md|rst|txt|adoc)$|^docs?/", re.I)
 DECORATION = re.compile(r"[*=~#_-]{4,}|[*`]")
 
 
@@ -97,6 +100,8 @@ def _weak_risk(item: dict[str, Any]) -> str | None:
         return "pull request risk judged from the title only"
     if DOCS_TITLE.search(str(item["title"])) and not any(factor["basis"] == "size" for factor in item["factors"]):
         return "pull request risk of a change to documentation"
+    if item["changed_files"] and all(TEST_RE.search(str(row["path"])) or DOCS_PATH.search(str(row["path"])) for row in item["changed_files"]) and len(item["changed_files"]) == item["changed_file_count"]:
+        return "pull request risk of a change to tests or documentation only"
     if not any(factor["basis"] == "size" or str(factor["reason"]).startswith("changes ") and "without changing any test" not in factor["reason"] for factor in item["factors"]):
         return "pull request risk that rests only on missing tests or on how many files import the code"
     return None
@@ -119,6 +124,8 @@ def _overview(db: Session, out: ReportBuilder) -> None:
         out.add("overview", FACT, f"GitHub describes it as \"{repo.description.rstrip('.')}\".")
     summary = profile.get("summary")
     opening = " ".join(DECORATION.sub(" ", summary["text"]).split()) if summary else ""
+    if len(re.findall(r" [·•|] ", opening)) >= 2:
+        opening = ""  # a row of links, not a description
     if opening and opening.strip(" .").lower() != (repo.description or "").strip(" .").lower():
         out.add("overview", FACT, f"The README says: \"{opening}\"", file_ref(repo, summary["path"], summary["line"]))
     if languages := profile.get("languages"):
@@ -160,6 +167,7 @@ def _priorities(db: Session, out: ReportBuilder) -> list[dict[str, Any]]:
     """Everything urgent, or the first three. An entry whose reason is too weak for its own section is not a priority either."""
     weak = {item.number for item in open_triage(db, out.repo.id) if _weak_security(item)}
     weak |= {int(item["github_pr_number"]) for item in open_pr_risks(db, out.repo.id) if _weak_risk(item)}
+    weak |= {row.github_pr_number for row in db.query(PullRequest).filter_by(repository_id=out.repo.id, state="OPEN", is_draft=True)}  # not ready for a review yet
     alike = {source["github_number"] for source in out._sources.sources if any(source["id"] in row["sources"] for row in out.rows["duplicates"])}
     ranked = []
     for item in top_actions(db, out.repo.id, 25):
@@ -168,7 +176,8 @@ def _priorities(db: Session, out: ReportBuilder) -> list[dict[str, Any]]:
             reasons.remove("similar reports exist")
             if item["priority"] == "MEDIUM":
                 continue
-        if item["priority"] == "MEDIUM" and reasons == ["looks like a bug"]:
+        reasons = [reason for reason in reasons if reason != "missing details"]  # lowers the priority, so it is no reason for it
+        if item["priority"] == "LOW" or not reasons or (item["priority"] == "MEDIUM" and reasons == ["looks like a bug"]):
             continue  # true of most open issues
         if item["affected"]["number"] not in weak:
             ranked.append(item | {"reason": ", ".join(reasons)})
@@ -202,6 +211,7 @@ def _incomplete(db: Session, out: ReportBuilder) -> None:
 def _duplicates(db: Session, out: ReportBuilder) -> None:
     clusters: list[dict[str, Any]] = duplicate_clusters(db, out.repo.id, limit=1000)
     triage = triage_repository(db, out.repo.id)
+    authors = dict(db.query(Issue.id, Issue.author).filter_by(repository_id=out.repo.id).all())
     for cluster in clusters:
         members: Any = cluster["members"]
         inside = {item["source_id"] for item in members}
@@ -209,6 +219,11 @@ def _duplicates(db: Session, out: ReportBuilder) -> None:
         # Reports about the same function share its name. The rest of the text or the whole title has to agree as well.
         if not any(link["semantic_similarity"] >= 0.5 or link["keyword_overlap"] >= 0.7 for link in links):
             out.omit("possible duplicates that share only a few words")
+            continue
+        # Somebody who files two reports with different titles sees two problems.
+        same_person = all(authors[one["source_id"]] == authors[two["source_id"]] and one["title"].strip().lower() != two["title"].strip().lower() for one, two in combinations(members, 2))
+        if same_person and authors[members[0]["source_id"]]:
+            out.omit("similar issues that one person reported as separate problems")
             continue
         out.add("duplicates", HYPOTHESIS, f"{', '.join('#' + str(item['number']) for item in members)} may describe the same problem: " + "; ".join(f"\"{item['title']}\"" for item in members[:3]) + ".", *members[:4])
     if not out.rows["duplicates"]:
@@ -222,7 +237,7 @@ def _pull_requests(db: Session, out: ReportBuilder) -> None:
         if reason := _weak_risk(item):
             out.omit(reason)
             continue
-        out.add("pull_requests", INTERPRETATION, f"PR #{item['github_pr_number']} \"{item['title']}\" is {item['risk_level'].lower()} risk: {'; '.join(map(_reason, item['factors'][:3]))}.", {**item["evidence_refs"][0], "source_type": "PULL_REQUEST"})
+        out.add("pull_requests", INTERPRETATION, f"PR #{item['github_pr_number']} \"{item['title']}\" deserves a careful review: {'; '.join(map(_reason, item['factors'][:3]))}.", {**item["evidence_refs"][0], "source_type": "PULL_REQUEST"})
     if unread := sum(item["basis"] == "wording_only" for item in risks):
         out.add("unknown", UNKNOWN, f"The changed files of {count(unread, 'open pull request')} were not read, so their risk is not known.")
     if not out.rows["pull_requests"]:

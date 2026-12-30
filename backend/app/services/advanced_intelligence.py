@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -66,8 +67,16 @@ def _within(value: datetime | None, start: datetime, end: datetime) -> bool:
 
 
 def first_response_hours(db: Session, repository_id: int, issues: list[Issue]) -> list[float]:
-    """Hours until the first comment by somebody other than the issue's author."""
-    by_id = {issue.id: issue for issue in issues}
+    """Hours until the first comment by somebody other than the issue's author.
+
+    When only the newest comments were read, an older issue may have an earlier answer that is
+    not here. So only issues opened after the oldest comment that was read are counted.
+    """
+    repo = db.get(Repository, repository_id)
+    coverage = ((repo.sync_state or {}).get("coverage") or {}) if repo else {}
+    comments: Any = coverage.get("comments") if isinstance(coverage, dict) else None
+    oldest = as_utc(db.query(func.min(func.coalesce(Comment.updated_at, Comment.created_at))).filter(Comment.repository_id == repository_id).scalar()) if isinstance(comments, dict) and comments.get("limit_reached") else None
+    by_id = {issue.id: issue for issue in issues if oldest is None or ((opened := as_utc(issue.created_at)) and opened >= oldest)}
     first: dict[int, datetime] = {}
     for issue_id, author, created in db.query(Comment.issue_id, Comment.author, Comment.created_at).filter(Comment.repository_id == repository_id):
         issue, moment = by_id.get(issue_id), as_utc(created)
