@@ -1,0 +1,7 @@
+{
+  "name": "hdr",
+  "version": "1.0.0",
+  "description": "Fixes the findings you select from a RepoGuardian report, in a local clone, with a test as proof. Never pushes.",
+  "author": { "name": "romil569" },
+  "license": "MIT"
+}

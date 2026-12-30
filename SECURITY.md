@@ -1,9 +1,9 @@
-# Security Policy
+# Security policy
 
-Please do not report security-sensitive details in public issues.
+Do not report security problems in public issues. Use "Report a vulnerability" on the repository's Security tab, if it is enabled, or contact the maintainer privately.
 
-RepoGuardian treats repository content, issue text, comments, pull request descriptions, README files, and code as untrusted evidence. External write actions are human-gated by policy.
+RepoGuardian reads from GitHub by default and writes only after three conditions are met: writes are turned on, the repository is the one allowed, and a person approved that exact change.
 
-Do not commit API keys, GitHub tokens, database credentials, webhook secrets, private keys, private repository datasets, or model weights.
+Never commit API keys, tokens, webhook secrets, private keys, database files or data from private repositories.
 
-For private repositories, cloud model providers are disabled unless explicitly allowed by configuration.
+Details: [docs/security.md](docs/security.md) and [docs/privacy.md](docs/privacy.md). RepoGuardian has had no outside security review and holds no certification.

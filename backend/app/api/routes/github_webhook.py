@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from uuid import uuid4
+import json
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -12,6 +12,7 @@ from app.db.models import Repository, RepositoryEvent
 from app.db.session import get_db
 from app.platform.queue import JobType
 from app.platform.runtime import job_queue
+from app.services.job_runner import runner
 
 router = APIRouter(prefix="/api/github", tags=["github"])
 
@@ -27,7 +28,8 @@ EVENT_JOB_MAP = {
 
 def verify_signature(body: bytes, signature: str | None) -> bool:
     if not settings.github_webhook_secret:
-        return True
+        # Without a secret anyone could send events, so this needs an explicit opt-in.
+        return settings.allow_unsigned_webhooks and not settings.public_analysis_mode
     if not signature or not signature.startswith("sha256="):
         return False
     expected = hmac.new(settings.github_webhook_secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
@@ -49,7 +51,7 @@ def event_source(payload: dict[str, object]) -> tuple[str | None, int | None]:
         item = payload.get(source_type)
         if isinstance(item, dict):
             source_id = item.get("id")
-            return source_type, int(source_id) if isinstance(source_id, int) else None
+            return source_type, source_id if isinstance(source_id, int) and source_id < 2_147_483_647 else None
     return None, None
 
 
@@ -71,10 +73,13 @@ async def github_webhook(
     body = await request.body()
     if not verify_signature(body, x_hub_signature_256):
         raise HTTPException(status_code=401, detail="Invalid GitHub webhook signature")
-    payload = await request.json()
+    try:
+        payload = json.loads(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Webhook payload must be valid JSON") from exc
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="Webhook payload must be a JSON object")
-    event_type = x_github_event or "unknown"
+    event_type = (x_github_event or "unknown")[:128]
     repo = repository_from_payload(db, payload)
     if repo is None:
         return {"status": "accepted_untracked", "event_id": None, "queued_job_id": None, "job_type": None}
@@ -96,9 +101,11 @@ async def github_webhook(
             job_type,
             repo.id,
             {"event_id": event.id, "github_event": event_type, "delivery_id": x_github_delivery},
-            correlation_id=x_github_delivery or str(uuid4()),
+            # Bursts of the same kind of event share one waiting refresh.
+            correlation_id=f"webhook:{repo.id}:{job_type.value}",
         )
-    return {"status": "accepted", "event_id": event.id, "queued_job_id": job.id if job else None, "job_type": job.job_type if job else None}
+        runner.wake()
+    return {"status": "accepted", "event_id": event.id, "queued_job_id": job.id if job else None, "job_type": job.job_type if job else None, "processing": "background" if runner.running else "worker_required"}
 
 
 @router.post("/webhook")

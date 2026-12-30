@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.agents.tools.analysis import ALLOWED_CLASSIFICATIONS, ALLOWED_ESCALATIONS, ALLOWED_PRIORITIES
@@ -18,11 +18,11 @@ DUPLICATE_VALUES = {"UNLIKELY_DUPLICATE", "POSSIBLE_DUPLICATE", "VERY_LIKELY_DUP
 
 
 class FeedbackRequest(BaseModel):
-    target_type: str
-    original_value: str
-    feedback_status: str
-    corrected_value: str | None = None
-    comment: str | None = None
+    target_type: str = Field(max_length=64)
+    original_value: str = Field(max_length=128)
+    feedback_status: str = Field(max_length=64)
+    corrected_value: str | None = Field(default=None, max_length=128)
+    comment: str | None = Field(default=None, max_length=2000)
 
 
 def validate_corrected_value(target_type: str, value: str | None) -> None:

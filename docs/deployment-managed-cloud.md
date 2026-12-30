@@ -1,101 +1,42 @@
-# Managed Cloud Deployment
+# Vercel and Neon
 
-Status: `VERCEL_NEON_DEPLOYED`.
+An earlier version of RepoGuardian is deployed at <https://repoguardian-rhd.vercel.app>, with its API at <https://repoguardian-rhd-api.vercel.app>. **The version in this folder has not been deployed.** The live site was not checked or changed in this work.
 
-Live public app: https://repoguardian-rhd.vercel.app
+| Part | Where |
+| --- | --- |
+| Web app | Vercel project with root `frontend/` |
+| API | Vercel Python project with the repository root. Entry point `api/index.py` |
+| Database and job queue | Neon PostgreSQL |
 
-Live API: https://repoguardian-rhd-api.vercel.app
+There is no background worker on Vercel. An analysis moves forward each time the browser asks for its progress, so it pauses when nobody has the page open.
 
-Primary cloud target:
+## Order of an update
 
-- Frontend: Vercel Next.js project rooted at `frontend/`.
-- Backend: Vercel Python serverless project using root `api/index.py`.
-- Database: Neon PostgreSQL through `DATABASE_URL`.
-- Vector: pgvector on Neon.
-- Queue: PostgreSQL-backed serverless job queue.
-- AI: deterministic RHD by default; cloud providers can be added later without blocking deployment.
+1. Back up the database. Run `alembic upgrade head` in `backend/` with the production `DATABASE_URL`. Do not run it on every request.
+2. Deploy the API.
+3. Deploy the web app. It sends an `X-RepoGuardian-Client` header, which the old API refuses, so it must come second.
+4. Run one analysis in a private browser window.
 
-Render is optional historical documentation only. It is not required for the public deployment.
+To go back, deploy the previous commit of both projects. The new database columns are optional, so the old version should keep working with them. This was not tested.
 
-```mermaid
-flowchart LR
-  W[Vercel Web] --> A[Vercel FastAPI]
-  A --> N[(Neon PostgreSQL)]
-  N --> PV[pgvector]
-  A --> Q[Postgres Job Queue]
-  A --> G[GitHub Public API]
-  A --> RHD[RHD Agentic RAG]
-  RHD --> D[Deterministic Fallback]
-```
+## API settings
 
-## Backend Project
+| Setting | Value |
+| --- | --- |
+| `DATABASE_URL` | Neon connection string, secret |
+| `DEPLOYMENT_MODE` | `MANAGED_CLOUD` |
+| `POSTGRES_RUNTIME_MODE` | `managed` |
+| `QUEUE_BACKEND` | `postgres` |
+| `PUBLIC_ANALYSIS_MODE` | `true` |
+| `GITHUB_WRITE_MODE` | `disabled` |
+| `ENABLE_PUBLIC_WRITE_ACTIONS` | `false` |
+| `ENABLE_STARTUP_SCHEMA_CREATE` | `false` |
+| `FRONTEND_URL`, `CORS_ORIGINS` | Address of the web app |
+| `GITHUB_TOKEN` | Optional. Use one without access to private repositories |
+| `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY` | Optional, secret |
 
-Vercel project root: repository root.
+`VECTOR_BACKEND` and pgvector are not used by the current search. Existing values do no harm.
 
-Entry point:
+## Web app settings
 
-```python
-api/index.py
-```
-
-The entrypoint only imports the existing FastAPI app. Business logic remains under `backend/app`.
-
-Required backend environment:
-
-- `DATABASE_URL`: Neon server-side connection string.
-- `DEPLOYMENT_MODE=MANAGED_CLOUD`
-- `POSTGRES_RUNTIME_MODE=managed`
-- `DATA_BACKEND=postgres`
-- `VECTOR_BACKEND=pgvector`
-- `QUEUE_BACKEND=postgres`
-- `PUBLIC_ANALYSIS_MODE=true`
-- `ENABLE_PUBLIC_WRITE_ACTIONS=false`
-- `GITHUB_WRITE_MODE=disabled`
-- `ENABLE_STARTUP_SCHEMA_CREATE=false`
-- `AI_PROVIDER_MODE=auto`
-- `DEMO_GITHUB_REPOSITORY=romil569/RepoGuardian-Demo`
-- `FRONTEND_URL=<actual frontend Vercel URL>`
-- `CORS_ORIGINS=<actual frontend Vercel URL>`
-
-Optional backend secrets:
-
-- `GITHUB_TOKEN`
-- `GROQ_API_KEY`
-- `OPENROUTER_API_KEY`
-- `OPENAI_API_KEY`
-
-Do not set `DATABASE_URL` or provider secrets as `NEXT_PUBLIC_` values.
-
-## Frontend Project
-
-Vercel project root: `frontend/`.
-
-Required frontend environment:
-
-```bash
-NEXT_PUBLIC_API_URL=https://your-api.vercel.app
-NEXT_PUBLIC_DEMO_GITHUB_REPOSITORY=romil569/RepoGuardian-Demo
-```
-
-## Migrations
-
-Do not run Alembic on every serverless request.
-
-Migrations are explicit:
-
-```bash
-cd backend
-alembic upgrade head
-```
-
-The Neon database was already created and validated. Future schema changes should be applied once through a secure local command or a manually approved CI migration job.
-
-## Serverless Runtime Notes
-
-Vercel startup does not start the local scheduler. Repository sync and RHD onboarding use persisted `deployment_jobs` rows and bounded staged advancement.
-
-Public rate limiting is stored in PostgreSQL when `QUEUE_BACKEND=postgres`; local development still uses the in-process fallback.
-
-Cloud mode disables local filesystem code scanning and treats graph relationships as PostgreSQL records. Local graph stores remain available for development tests and code-intelligence tools.
-
-Ollama is local-only. In managed cloud, the model gateway skips localhost and uses deterministic RHD unless a cloud provider key is configured.
+`NEXT_PUBLIC_API_URL` is the address of the API. If it is missing in a Vercel build, the build uses the address above. Never put a secret into a `NEXT_PUBLIC_` setting.

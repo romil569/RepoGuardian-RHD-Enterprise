@@ -1,6 +1,8 @@
 # RepoGuardian RHD Activation Preflight
 
-Collected on 2026-08-20 from `C:\Users\HP\Desktop\RepoGuardian`.
+> **Historical record.** This describes an earlier version and is kept for reference. Its status words and test results do not apply to the current code. See [RELEASE_READINESS.md](RELEASE_READINESS.md) for the current state.
+
+Collected on 2026-08-20 from `C:\Users\you\Desktop\RepoGuardian`.
 
 | Tool | Version / Detection | Status | Required Action |
 |---|---|---|---|

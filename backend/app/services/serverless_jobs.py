@@ -1,210 +1,217 @@
+"""Repository analysis as a sequence of small, resumable stages.
+
+Each stage does one real piece of work and stores its result, so progress shown to the
+user is progress that happened. The same code runs in the local background thread, in
+a worker process, and one stage per request on serverless hosting.
+"""
+
 from __future__ import annotations
 
+import logging
+import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.db.models import DeploymentJob, Repository
-from app.services.architecture_inference import analyze_repository_source, generate_architecture_artifacts
-from app.services.github_sync import connect_repository, sync_repository
-from app.services.rhd import full_repository_review, initial_scan, parse_repository_input, repo_summary, repository_access_mode
+from app.db.models import DeploymentJob, IndexedDocument, Repository
+from app.github.client import GitHubNetworkError, GitHubServiceError
+from app.services.advanced_intelligence import repository_health
+from app.services.architecture_inference import generate_architecture_artifacts
+from app.services.audit import log_audit_event
+from app.services.evidence import verify_evidence_source
+from app.services.github_sync import RepositorySync, SyncInProgressError, connect_repository, repository_sync_lock
+from app.services.hdr_handoff import after_analysis
+from app.services.rhd import top_actions
+from app.services.source_analysis import analyze_repository_source
+from app.services.triage import open_triage
 
-RHD_ANALYSIS_STAGES = [
-    "CONNECT",
-    "SYNC_METADATA",
-    "SYNC_ISSUES",
-    "SYNC_PRS",
-    "SYNC_RELEASES",
-    "SYNC_CODE_STRUCTURE",
-    "EXTRACT_SYMBOLS",
-    "INDEX_DOCUMENTS",
-    "RAG_PREP",
-    "BUILD_GRAPH_CONTEXT",
-    "HEALTH_ANALYSIS",
-    "RUN_ENGINEERING_ANALYSIS",
-    "GENERATE_ARCHITECTURE",
-    "RHD_REVIEW",
-    "VALIDATE_EVIDENCE",
-    "READY",
-]
-
-STAGE_MESSAGES = {
-    "CONNECT": "Connecting repository",
-    "SYNC_METADATA": "Syncing repository metadata",
-    "SYNC_ISSUES": "Syncing issues",
-    "SYNC_PRS": "Analyzing pull requests",
-    "SYNC_RELEASES": "Reading releases",
-    "SYNC_CODE_STRUCTURE": "Reading source architecture",
-    "EXTRACT_SYMBOLS": "Extracting code symbols",
-    "INDEX_DOCUMENTS": "Building repository intelligence",
-    "RAG_PREP": "Preparing RHD review",
-    "BUILD_GRAPH_CONTEXT": "Building repository graph context",
-    "HEALTH_ANALYSIS": "Validating evidence",
-    "RUN_ENGINEERING_ANALYSIS": "Running engineering analysis",
-    "GENERATE_ARCHITECTURE": "Generating architecture",
-    "RHD_REVIEW": "Preparing final RHD review",
-    "VALIDATE_EVIDENCE": "Validating final evidence",
-    "READY": "Review ready",
-}
+logger = logging.getLogger(__name__)
+ANALYSIS_JOB = "v5_repository_analysis"
+ACTIVE = ("QUEUED", "RUNNING")
 
 
-def create_rhd_onboarding_job(db: Session, repository_input: str, run_sync: bool) -> dict[str, Any]:
-    parsed = parse_repository_input(repository_input)
-    repo, created = connect_repository(db, parsed.full_name)
-    if not run_sync:
-        return {
-            "status": "connected",
-            "created": created,
-            "repository": repo_summary(db, repo),
-            "access_mode": repository_access_mode(repo),
-            "rhd_status": "READY",
-            "initial_scan": initial_scan(db, repo.id),
-            "review": full_repository_review(db, repo.id),
-        }
+def _connect(db: Session, repo: Repository, payload: dict[str, Any]) -> dict[str, Any]:
+    return {"repository": repo.full_name, "default_branch": repo.default_branch}
 
-    correlation = f"public-rhd-onboard:{repo.id}:{repo.updated_at.isoformat() if repo.updated_at else repo.full_name}"
-    existing = db.query(DeploymentJob).filter_by(correlation_id=correlation).one_or_none()
-    if existing and existing.status in {"QUEUED", "RUNNING", "COMPLETED"}:
-        job = existing
-    else:
-        job = DeploymentJob(
-            id=_new_job_id(),
-            repository_id=repo.id,
-            job_type="initial_rhd_review",
-            payload={"repository": repo.full_name, "run_sync": run_sync, "stage_results": {}},
-            status="QUEUED",
-            stage="CONNECT",
-            progress=0,
-            max_attempts=settings.job_max_retries,
-            correlation_id=correlation,
-        )
-        db.add(job)
-        db.flush()
-    db.commit()
-    db.refresh(job)
-    return {"status": "JOB_QUEUED", "created": created, "repository": repo_summary(db, repo), "access_mode": repository_access_mode(repo), "job": job_payload(job)}
+
+def _sync(step: str) -> Callable[[Session, Repository, dict[str, Any]], dict[str, Any]]:
+    def run(db: Session, repo: Repository, payload: dict[str, Any]) -> dict[str, Any]:
+        with repository_sync_lock(repo.id):
+            return getattr(RepositorySync(db, repo.id), step)()
+
+    return run
+
+
+def _read_source(db: Session, repo: Repository, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return {"status": "COMPLETED", **analyze_repository_source(db, repo.id)}
+    except GitHubNetworkError:
+        raise
+    except GitHubServiceError as exc:
+        # Issues and pull requests are already synced and useful, so carry on without the code.
+        db.rollback()
+        return {"status": "SKIPPED", "reason": str(exc), "files_analyzed": 0, "symbols_indexed": 0}
+
+
+def _build_index(db: Session, repo: Repository, payload: dict[str, Any]) -> dict[str, Any]:
+    sync = RepositorySync(db, repo.id)
+    sync.complete()
+    payload["bounded_initial_review"] = sync.bounded or bool((repo.profile or {}).get("limited"))
+    return {"documents_indexed": db.query(IndexedDocument).filter_by(repository_id=repo.id).count(), "coverage": sync.coverage}
+
+
+def _analyze(db: Session, repo: Repository, payload: dict[str, Any]) -> dict[str, Any]:
+    health = repository_health(db, repo.id)
+    return {"open_issues_triaged": len(open_triage(db, repo.id)), "health_state": health["health_state"], "health_score": health["overall_score"]}
+
+
+def _architecture(db: Session, repo: Repository, payload: dict[str, Any]) -> dict[str, Any]:
+    result = generate_architecture_artifacts(db, repo.id, conversation_id=payload.get("conversation_id") or None)
+    return {"status": result["status"], "repository_id": repo.id, "evidence_version": result["evidence_version"], "artifact_count": len(result["artifacts"]), "artifact_titles": [str(item["title"]) for item in result["artifacts"]]}
+
+
+def _validate_evidence(db: Session, repo: Repository, payload: dict[str, Any]) -> dict[str, Any]:
+    """Look up every source cited by the priorities list, instead of assuming they exist."""
+    cited = [evidence for action in top_actions(db, repo.id, 20) for evidence in action["evidence"]]
+    missing = [item for item in cited if not verify_evidence_source(db, repo.id, str(item["source_type"]), int(item["source_id"]))]
+    if missing:
+        raise RuntimeError(f"{len(missing)} cited sources do not exist in the synced data")
+    return {"checked": len(cited), "missing": 0}
+
+
+# (stage, message shown while it runs, key of its stored result, work)
+STAGES: tuple[tuple[str, str, str, Callable[[Session, Repository, dict[str, Any]], dict[str, Any]]], ...] = (
+    ("CONNECT", "Checking the repository", "connection", _connect),
+    ("SYNC_ISSUES", "Reading issues and comments", "issues", _sync("issues")),
+    ("SYNC_PULL_REQUESTS", "Reading pull requests and changed files", "pull_requests", _sync("pull_requests")),
+    ("SYNC_RELEASES", "Reading releases", "releases", _sync("releases")),
+    ("SYNC_COMMITS", "Reading recent commits", "commits", _sync("commits")),
+    ("READ_SOURCE", "Reading source files", "source_analysis", _read_source),
+    ("BUILD_INDEX", "Building the search index", "index", _build_index),
+    ("ANALYZE", "Triaging issues and measuring health", "analysis", _analyze),
+    ("GENERATE_ARCHITECTURE", "Drawing the architecture", "architecture", _architecture),
+    ("VALIDATE_EVIDENCE", "Checking that every source exists", "evidence", _validate_evidence),
+)
+RHD_ANALYSIS_STAGES = [*(stage[0] for stage in STAGES), "READY"]
+STAGE_MESSAGES = {stage[0]: stage[1] for stage in STAGES} | {"READY": "Analysis complete"}
 
 
 def _new_job_id() -> str:
-    import uuid
-
     return str(uuid.uuid4())
+
+
+def create_analysis_job(db: Session, repo: Repository, payload: dict[str, Any] | None = None) -> DeploymentJob:
+    """Queue an analysis, or return the one already running for this repository."""
+    active = db.query(DeploymentJob).filter(DeploymentJob.repository_id == repo.id, DeploymentJob.job_type == ANALYSIS_JOB, DeploymentJob.status.in_(ACTIVE)).order_by(DeploymentJob.created_at.desc()).first()
+    if active:
+        return active
+    job_id = _new_job_id()
+    job = DeploymentJob(
+        id=job_id, repository_id=repo.id, job_type=ANALYSIS_JOB, payload={"repository": repo.full_name, "stage_results": {}} | (payload or {}), status="QUEUED", stage=STAGES[0][0], progress=0,
+        max_attempts=max(settings.job_max_retries, 1), correlation_id=f"analysis:{repo.id}:{job_id}", created_at=datetime.now(UTC),
+    )
+    db.add(job)
+    db.flush()
+    return job
+
+
+def create_rhd_onboarding_job(db: Session, repository_input: str, run_sync: bool) -> dict[str, Any]:
+    from app.services.rhd import full_repository_review, initial_scan, parse_repository_input, repo_summary, repository_access_mode
+
+    repo, created = connect_repository(db, parse_repository_input(repository_input).full_name)
+    result: dict[str, Any] = {"created": created, "repository": repo_summary(db, repo), "access_mode": repository_access_mode(repo)}
+    if not run_sync:
+        return result | {"status": "connected", "rhd_status": "READY", "initial_scan": initial_scan(db, repo.id), "review": full_repository_review(db, repo.id)}
+    job = create_analysis_job(db, repo)
+    db.commit()
+    return result | {"status": "JOB_QUEUED", "job": job_payload(job)}
 
 
 def job_payload(job: DeploymentJob, include_result: bool = False) -> dict[str, Any]:
     payload = job.payload or {}
+    current = RHD_ANALYSIS_STAGES.index(job.stage) if job.stage in RHD_ANALYSIS_STAGES else 0
+    results = payload.get("stage_results") or {}
+    stages = []
+    for index, (name, label, key, _) in enumerate(STAGES):
+        state = "DONE" if index < current else "FAILED" if index == current and job.status == "FAILED" else "RUNNING" if index == current else "WAITING"
+        if state == "DONE" and isinstance(results.get(key), dict) and results[key].get("status") == "SKIPPED":
+            state = "SKIPPED"
+        stages.append({"name": name, "label": label, "status": state, "result": results.get(key)})
     response = {
-        "id": job.id,
-        "repository_id": job.repository_id,
-        "job_type": job.job_type,
-        "status": job.status,
-        "stage": job.stage,
-        "stage_label": STAGE_MESSAGES.get(job.stage or "", job.stage or "Queued"),
-        "progress": job.progress,
-        "error": job.error,
-        "attempts": job.attempts,
-        "max_attempts": job.max_attempts,
-        "created_at": job.created_at,
-        "started_at": job.started_at,
-        "completed_at": job.completed_at,
-        "bounded_initial_review": bool(payload.get("bounded_initial_review")),
-        "stage_results": payload.get("stage_results", {}),
+        "id": job.id, "repository_id": job.repository_id, "job_type": job.job_type, "status": job.status, "stage": job.stage, "stage_label": STAGE_MESSAGES.get(job.stage or "", job.stage or "Queued"),
+        "progress": job.progress, "error": job.error, "attempts": job.attempts, "max_attempts": job.max_attempts, "created_at": job.created_at, "started_at": job.started_at, "completed_at": job.completed_at,
+        "bounded_initial_review": bool(payload.get("bounded_initial_review")), "stage_results": results, "stages": stages,
     }
     if include_result and job.status == "COMPLETED" and job.repository_id:
         response["ready"] = True
     return response
 
 
+def _claim(db: Session, job_id: str) -> bool:
+    """Take the job's lease in one statement, so two processes cannot run the same stage."""
+    now = datetime.now(UTC)
+    seconds = min(settings.job_timeout_seconds, settings.serverless_job_lease_seconds) if settings.is_serverless else settings.job_timeout_seconds
+    claimed = db.execute(
+        update(DeploymentJob)
+        .where(DeploymentJob.id == job_id, DeploymentJob.status.in_(ACTIVE), or_(DeploymentJob.lease_until.is_(None), DeploymentJob.lease_until < now))
+        .values(status="RUNNING", lease_until=now + timedelta(seconds=seconds), attempts=DeploymentJob.attempts + 1)
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    return claimed.rowcount == 1
+
+
 def advance_rhd_job(db: Session, job_id: str) -> dict[str, Any]:
+    """Run one stage. `attempts` counts tries of the current stage and restarts at each new one."""
     job = db.get(DeploymentJob, job_id)
     if not job:
         raise ValueError("Job not found")
-    if job.status in {"COMPLETED", "FAILED", "CANCELLED"}:
+    if job.status not in ACTIVE or not _claim(db, job_id):
+        db.refresh(job)
         return job_payload(job, include_result=True)
-    if job.lease_until and job.lease_until > datetime.now(UTC):
-        return job_payload(job)
-
-    job.status = "RUNNING"
-    job.started_at = job.started_at or datetime.now(UTC)
-    job.lease_until = datetime.now(UTC) + timedelta(seconds=min(settings.job_timeout_seconds, settings.serverless_job_lease_seconds))
-    job.attempts += 1
-    db.commit()
     db.refresh(job)
-
+    job.started_at = job.started_at or datetime.now(UTC)
     try:
         _run_current_stage(db, job)
         job.error = None
-        job.lease_until = None
-        if job.stage == "READY":
-            job.status = "COMPLETED"
-            job.progress = 100
-            job.completed_at = datetime.now(UTC)
-        else:
-            job.status = "QUEUED"
+        job.attempts = 0
+        job.status = "COMPLETED" if job.stage == "READY" else "QUEUED"
     except Exception as exc:
-        attempts = job.attempts
-        max_attempts = job.max_attempts
         db.rollback()
         job = db.get(DeploymentJob, job_id)
-        if not job:
-            raise
-        job.error = str(exc)
-        job.lease_until = None
-        if attempts >= max_attempts:
-            job.status = "FAILED"
-            job.completed_at = datetime.now(UTC)
-        else:
-            job.status = "QUEUED"
+        known = isinstance(exc, (GitHubServiceError, SyncInProgressError))
+        if not known:
+            logger.exception("analysis stage failed", extra={"job_id": job_id, "stage": job.stage})
+        job.error = str(exc) if known else f"An internal error stopped this step ({type(exc).__name__}). The server log has the details."
+        permanent = isinstance(exc, GitHubServiceError) and not isinstance(exc, GitHubNetworkError)
+        job.status = "FAILED" if permanent or job.attempts >= job.max_attempts else "QUEUED"
+    job.lease_until = None
+    if job.status in {"COMPLETED", "FAILED"}:
+        job.completed_at = datetime.now(UTC)
+        name = str((job.payload or {}).get("repository") or "repository")
+        summary = f"Completed analysis of {name}." if job.status == "COMPLETED" else f"Analysis of {name} failed: {job.error}"
+        log_audit_event(db, f"ANALYSIS_{job.status}", summary, repository_id=job.repository_id, metadata={"job_id": job.id, "stage": job.stage})
     db.commit()
+    if job.status == "COMPLETED":
+        # The report is saved by now. HDR is optional, so nothing that happens here can change it.
+        after_analysis(db, job.repository_id)
     db.refresh(job)
     return job_payload(job, include_result=True)
 
 
 def _run_current_stage(db: Session, job: DeploymentJob) -> None:
-    current = job.stage or "CONNECT"
-    payload = dict(job.payload or {})
-    results = dict(payload.get("stage_results") or {})
     repo = db.get(Repository, job.repository_id) if job.repository_id else None
     if not repo:
-        repository = str(payload.get("repository") or "")
-        repo, _ = connect_repository(db, repository)
-        job.repository_id = repo.id
-
-    if current == "SYNC_ISSUES":
-        result = sync_repository(db, repo.id)
-        results["bounded_sync"] = result
-        payload["bounded_initial_review"] = bool(result.get("bounded_initial_review"))
-    elif current == "SYNC_CODE_STRUCTURE":
-        results["source_analysis"] = analyze_repository_source(db, repo.id)
-    elif current == "EXTRACT_SYMBOLS":
-        source = dict(results.get("source_analysis") or {})
-        results["symbols_indexed"] = source.get("symbols_indexed", 0)
-    elif current == "BUILD_GRAPH_CONTEXT":
-        source = dict(results.get("source_analysis") or {})
-        results["graph_context"] = {"components": source.get("components", []), "languages": source.get("languages", [])}
-    elif current == "HEALTH_ANALYSIS":
-        results["initial_scan"] = initial_scan(db, repo.id)
-    elif current == "RUN_ENGINEERING_ANALYSIS":
-        results["engineering_review_ready"] = bool(full_repository_review(db, repo.id))
-    elif current == "GENERATE_ARCHITECTURE":
-        architecture = generate_architecture_artifacts(db, repo.id, conversation_id=str(payload.get("conversation_id") or ""))
-        results["architecture"] = {
-            "status": architecture.get("status"),
-            "repository_id": architecture.get("repository_id"),
-            "evidence_version": architecture.get("evidence_version"),
-            "artifact_count": len(architecture.get("artifacts") or []),
-            "artifact_titles": [str(artifact.get("title")) for artifact in architecture.get("artifacts") or []],
-        }
-    elif current == "RHD_REVIEW":
-        results["review_generated"] = bool(full_repository_review(db, repo.id))
-    elif current == "VALIDATE_EVIDENCE":
-        results["evidence_validated"] = True
-
-    current_index = RHD_ANALYSIS_STAGES.index(current) if current in RHD_ANALYSIS_STAGES else 0
-    next_index = min(current_index + 1, len(RHD_ANALYSIS_STAGES) - 1)
-    job.stage = RHD_ANALYSIS_STAGES[next_index]
-    job.progress = int(next_index / (len(RHD_ANALYSIS_STAGES) - 1) * 100)
-    payload["stage_results"] = results
+        raise RuntimeError("The repository was removed while it was being analyzed")
+    index = next((position for position, stage in enumerate(STAGES) if stage[0] == job.stage), 0)
+    _, _, key, work = STAGES[index]
+    payload = dict(job.payload or {})
+    result = work(db, repo, payload)
+    payload["stage_results"] = dict(payload.get("stage_results") or {}) | {key: result}
     job.payload = payload
+    job.stage = RHD_ANALYSIS_STAGES[index + 1]
+    job.progress = round(100 * (index + 1) / len(STAGES))

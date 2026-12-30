@@ -1,66 +1,29 @@
-# Operations Runbook
+# Operations
 
-## Health Checks
+| Check | Address |
+| --- | --- |
+| Is the API alive | `GET /health` |
+| Can it reach the database | `GET /readiness` |
+| Providers, writes, webhooks, background jobs | `GET /api/system/status` |
+| GitHub access and remaining requests | `GET /api/system/github`, not in public mode |
+| Is the audit log intact | `GET /api/audit-log/verify` |
 
-- Backend liveness: `GET /health`
-- Backend readiness: `GET /readiness`
-- System status: `GET /api/system/status`
-- Enterprise readiness: `GET /api/platform/enterprise-readiness`
+## Switches
 
-## Backend Redeploy
+| Goal | Setting |
+| --- | --- |
+| Stop all GitHub writes | `GITHUB_WRITE_MODE=disabled` |
+| Stop using language models | `AI_PROVIDER_MODE=deterministic` |
+| Tighten public limits | `RATE_LIMIT_EXPENSIVE_MAX_REQUESTS=3` |
+| Require a token | `API_ACCESS_TOKEN` |
 
-Push to the production branch connected to Render. Render should run:
+Restart the API after a change.
 
-```bash
-alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
-```
+## Common situations
 
-## Frontend Redeploy
+- **An analysis failed.** Its stage and reason are shown in the app. Start it again. Finished stages are not lost.
+- **GitHub limit reached.** The message says when to try again. A signed-in account has a much higher limit.
+- **Update.** Back up the database, run `alembic upgrade head`, then deploy the API and after it the web app.
+- **Going back.** Deploy the earlier commit. Downgrade the database only after testing it on a copy.
 
-Push to the production branch connected to Vercel with:
-
-```bash
-NEXT_PUBLIC_API_URL=<backend-url>
-```
-
-## Database Migration
-
-Run from `backend/` with `DATABASE_URL` set in the deployment environment:
-
-```bash
-alembic upgrade head
-```
-
-## Incident Controls
-
-Disable public scanning:
-
-```bash
-PUBLIC_ANALYSIS_MODE=false
-```
-
-Disable external writes:
-
-```bash
-ENABLE_PUBLIC_WRITE_ACTIONS=false
-```
-
-Force deterministic-only model behavior:
-
-```bash
-AI_PROVIDER_PRIORITY=deterministic
-```
-
-Reduce abuse risk:
-
-```bash
-RATE_LIMIT_EXPENSIVE_MAX_REQUESTS=3
-```
-
-## Rollback
-
-Redeploy the previous known-good Git commit from the hosting provider dashboard. Do not roll database migrations backward unless a reviewed downgrade exists.
-
-## GitHub API Rate Limit
-
-If unauthenticated public GitHub API calls rate-limit, set a scoped read-only `GITHUB_TOKEN` as a backend secret. Never expose it to the frontend.
+Not included: metrics, alerts and automatic backups.

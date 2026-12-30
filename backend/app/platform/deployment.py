@@ -33,7 +33,7 @@ def deployment_profile() -> dict[str, object]:
             "backend": "Vercel Python serverless FastAPI",
             "database": "Neon PostgreSQL with pgvector",
             "queue": "Postgres serverless job queue, local development fallback",
-            "model_gateway": "Deterministic fallback, optional cloud providers, local Ollama development only",
+            "model_gateway": "Deterministic rules, with optional cloud providers. Ollama is for local use only",
         },
     }
 
@@ -52,7 +52,7 @@ def database_runtime_checks(engine: Engine) -> list[RuntimeCheck]:
             connection.execute(text("SELECT 1"))
         checks.append(RuntimeCheck("postgres", ComponentStatus.VALIDATED, "Connection succeeded"))
     except Exception as exc:
-        checks.append(RuntimeCheck("postgres", ComponentStatus.PARTIAL, f"Connection failed: {exc}"))
+        checks.append(RuntimeCheck("postgres", ComponentStatus.PARTIAL, f"Connection failed ({type(exc).__name__})"))
         checks.append(RuntimeCheck("pgvector", ComponentStatus.NOT_CONFIGURED, "Skipped because PostgreSQL connection failed"))
         return checks
 
@@ -70,9 +70,9 @@ def _pgvector_check(engine: Engine) -> RuntimeCheck:
                 connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
                 installed_after_create = connection.execute(text("SELECT extname FROM pg_extension WHERE extname = 'vector'")).scalar()
             except Exception as exc:
-                return RuntimeCheck("pgvector", ComponentStatus.PARTIAL, f"Extension unavailable and CREATE EXTENSION failed safely: {exc}")
+                return RuntimeCheck("pgvector", ComponentStatus.PARTIAL, f"The extension is not available ({type(exc).__name__}). It is not needed: search does not use pgvector")
     except Exception as exc:
-        return RuntimeCheck("pgvector", ComponentStatus.PARTIAL, f"Extension check failed safely: {exc}")
+        return RuntimeCheck("pgvector", ComponentStatus.PARTIAL, f"The extension check failed ({type(exc).__name__})")
 
     if installed_after_create:
         return RuntimeCheck("pgvector", ComponentStatus.VALIDATED, "Extension created or confirmed")
@@ -81,9 +81,7 @@ def _pgvector_check(engine: Engine) -> RuntimeCheck:
 
 def queue_runtime_check() -> RuntimeCheck:
     if settings.queue_backend == "redis":
-        if settings.redis_url:
-            return RuntimeCheck("queue", ComponentStatus.IMPLEMENTED, "Redis queue selected; live connection is validated by worker startup")
-        return RuntimeCheck("queue", ComponentStatus.NOT_CONFIGURED, "Redis queue selected but REDIS_URL is not set")
+        return RuntimeCheck("queue", ComponentStatus.PARTIAL, "There is no Redis queue in this version. Jobs run in the in-process queue instead")
     if settings.queue_backend == "postgres":
         if settings.database_url.startswith(("postgresql://", "postgresql+")):
             return RuntimeCheck("queue", ComponentStatus.IMPLEMENTED, "Postgres queue fallback selected")

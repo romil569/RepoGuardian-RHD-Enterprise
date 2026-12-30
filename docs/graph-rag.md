@@ -1,28 +1,7 @@
-# Graph-RAG
+# Repository graph
 
-RHD now has a local graph abstraction that can represent verified repository relationships.
+The graph links a repository to its files, their symbols and the files they import. It is stored in the normal database and comes only from the code analysis.
 
-Implemented graph foundations:
+It is used for the diagram under Code, and to find files that depend on a changed file. Answers do not search the graph as a whole, so "Graph-RAG" in older documents says more than the code does.
 
-- `GraphStore` protocol
-- local in-process graph backend
-- verified-node requirement for edges
-- Repository, File, and Symbol nodes from code intelligence
-- `CONTAINS` and `DEFINES` edges
-
-Planned graph expansion:
-
-- Issue
-- PR
-- Commit
-- Release
-- Contributor
-- Test
-- SecuritySignal
-- DuplicateCluster
-
-Potential evidence path:
-
-Issue #8 -> related PR -> changed file -> symbol -> release v1.2.0
-
-Graph-RAG must only show verified paths. If a path cannot be constructed from synchronized repository data, RHD must report insufficient evidence.
+Links between issues, pull requests and releases are found by references such as "#12", by dates and by similar text, when a question needs them.

@@ -1,47 +1,27 @@
 # Deployment
 
-Deployment status: `DEPLOYMENT_READY_NOT_PROVISIONED`
+| Way | State |
+| --- | --- |
+| Own computer | See [LOCAL_SETUP_GUIDE.md](LOCAL_SETUP_GUIDE.md) |
+| Containers on one machine | Images built and run together on Linux, with one real analysis. Docker Desktop not tested |
+| Vercel and Neon | An earlier version runs there. See [deployment-managed-cloud.md](deployment-managed-cloud.md) |
+| Render | Configuration only. See [deploy-render.md](deploy-render.md) |
+| AWS | Terraform skeleton without resources |
 
-RepoGuardian now includes container and compose foundations, but no cloud infrastructure has been provisioned.
+## Containers
 
-## Local Demo
-
-```powershell
-.\scripts\start-dev.ps1
+```bash
+cp .env.example .env        # set POSTGRES_PASSWORD
+docker compose -f docker-compose.production.yml up --build
 ```
 
-## Production Compose Skeleton
+This starts PostgreSQL, the API, the worker and the web app. The API updates the database tables at start. All ports are open to this machine only.
 
-```powershell
-docker compose -f docker-compose.production.yml build
-docker compose -f docker-compose.production.yml up
-```
+Before others can reach it:
 
-Docker Desktop is required for the local production stack. If Docker is unavailable, use lightweight mode with SQLite/local vectors.
+- Put a reverse proxy with HTTPS in front.
+- Set `API_ACCESS_TOKEN`, `TRUSTED_HOSTS` and `FRONTEND_URL`.
+- Set `NEXT_PUBLIC_API_URL` to the public API address, then rebuild the web image. The address is fixed at build time.
+- Set `TRUST_PROXY_HEADERS=true` only if the proxy overwrites `X-Forwarded-For`.
 
-Required production variables:
-
-- `POSTGRES_PASSWORD`
-- `FRONTEND_URL`
-- provider keys if cloud AI is enabled
-- GitHub App settings if using app authentication
-
-## Managed Platform Requirements
-
-- PostgreSQL with pgvector
-- Redis
-- HTTPS backend URL
-- frontend environment variable `NEXT_PUBLIC_API_BASE_URL`
-- secret manager for GitHub and model provider credentials
-
-Do not run production writes without configuring human approval and policy allow-lists.
-
-## Terraform
-
-Validated locally:
-
-- `terraform fmt -check`
-- `terraform init -backend=false`
-- `terraform validate`
-
-No `terraform apply` has been run.
+The containers cannot use your GitHub CLI login. Give them a read-only `GITHUB_TOKEN`.

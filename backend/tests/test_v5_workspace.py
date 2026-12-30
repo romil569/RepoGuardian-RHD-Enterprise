@@ -4,7 +4,7 @@ import json
 
 from app.api.routes.workspace_v5 import RepositoryAnalyzeRequest, rhd_v5_analyze_repository, rhd_v5_architecture, rhd_v5_capabilities, rhd_v5_conversations, rhd_v5_job_status, rhd_v5_workspace
 from app.db.models import ArchitectureArtifact, CodeSymbolIndex, ConversationMessage, DeploymentJob, PublicSession, Repository
-from app.services.architecture_inference import _source_id_for_path
+from app.services.source_analysis import source_id_for
 from app.services.serverless_jobs import _run_current_stage
 
 
@@ -28,8 +28,9 @@ def test_v5_workspace_reports_truthful_usage_and_capabilities(db_session):
     assert workspace["hero"]["title"] == "RHD"
     assert workspace["usage"]["token_usage_label"]
     assert workspace["conversations"][0]["title"] == "Review architecture"
-    assert capabilities["multimodal"]["status"] in {"PROVIDER_REQUIRED", "PROVIDER_CONFIGURED"}
-    assert "executables" in capabilities["attachments"]["blocked"]
+    # Nothing that is not built may be advertised.
+    assert capabilities["multimodal"]["status"] == "NOT_AVAILABLE"
+    assert capabilities["attachments"]["supported"] == []
 
 
 def test_v5_architecture_artifacts_are_evidence_grounded_and_exportable(db_session):
@@ -84,7 +85,7 @@ def test_v51_analysis_start_and_job_status_contract(db_session, monkeypatch):
     assert started["status"] == "QUEUED"
     assert started["repository_id"]
     assert status["job_id"] == started["job_id"]
-    assert status["current_stage"] in {"SYNC_METADATA", "CONNECT"}
+    assert status["current_stage"] in {"SYNC_ISSUES", "CONNECT"}
     assert status["repository"]["full_name"] == "owner/contract"
 
 
@@ -107,7 +108,7 @@ def test_v51_architecture_isolation_between_repositories(db_session):
 
 
 def test_v51_code_document_source_id_stays_inside_postgres_integer_range():
-    source_id = _source_id_for_path("package.json")
+    source_id = source_id_for("package.json")
 
     assert 0 <= source_id <= 2_147_483_646
 

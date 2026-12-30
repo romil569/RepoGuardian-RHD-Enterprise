@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.db.models import DeploymentJob
 from app.db.session import get_db
 from app.services.rhd import full_repository_review, initial_scan
+from app.services.job_runner import runner
 from app.services.serverless_jobs import advance_rhd_job, job_payload
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
@@ -26,7 +27,10 @@ def get_job(job_id: str, db: Session = Depends(get_db)) -> dict[str, object]:
 @router.post("/{job_id}/advance")
 def advance_job(job_id: str, db: Session = Depends(get_db)) -> dict[str, object]:
     try:
-        payload = advance_rhd_job(db, job_id)
+        if runner.running and (job := db.get(DeploymentJob, job_id)):
+            payload = job_payload(job, include_result=True)  # the background thread is already on it
+        else:
+            payload = advance_rhd_job(db, job_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if payload.get("status") == "COMPLETED" and payload.get("repository_id"):

@@ -1,5 +1,5 @@
-import { ChatWorkspace } from "@/components/workspace/chat-workspace";
+import { OverviewView } from "@/components/repo/overview";
 
 export default function Page() {
-  return <ChatWorkspace />;
+  return <OverviewView />;
 }

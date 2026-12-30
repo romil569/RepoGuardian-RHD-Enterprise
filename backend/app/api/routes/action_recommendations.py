@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime
-
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db.models import ActionRecommendation, Investigation
@@ -22,11 +20,11 @@ router = APIRouter(tags=["action-recommendations"])
 
 
 class ActorRequest(BaseModel):
-    actor: str = "local-maintainer"
+    actor: str = Field(default="local-maintainer", min_length=1, max_length=100)
 
 
 class RejectRequest(ActorRequest):
-    reason: str | None = None
+    reason: str | None = Field(default=None, max_length=1000)
 
 
 def require_recommendation(db: Session, recommendation_id: int) -> ActionRecommendation:
@@ -40,9 +38,12 @@ def require_recommendation(db: Session, recommendation_id: int) -> ActionRecomme
 def review_queue(
     filter: str | None = Query(None),
     limit: int = Query(50, ge=1, le=100),
+    repository_id: int | None = None,
     db: Session = Depends(get_db),
 ) -> list[dict[str, object]]:
-    query = db.query(ActionRecommendation).join(Investigation)
+    query = db.query(ActionRecommendation).join(Investigation).filter(ActionRecommendation.action_type != "NO_ACTION")
+    if repository_id is not None:
+        query = query.filter(ActionRecommendation.repository_id == repository_id)
     if filter == "PENDING":
         query = query.filter(ActionRecommendation.status == "PENDING")
     elif filter == "URGENT":

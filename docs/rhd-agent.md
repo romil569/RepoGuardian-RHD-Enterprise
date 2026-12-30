@@ -1,74 +1,29 @@
-# RHD Agent
+# RHD, the Repository Health Director
 
-RHD means Repository Health Director. RepoGuardian is the platform; RHD is the intelligence agent that performs repository analysis.
+RHD answers questions about one repository and suggests what to do. A person decides.
 
-## Product Principle
+## Kinds of questions
 
-RHD investigates.
-RHD recommends.
-Humans authorize external action.
+Overview, architecture, health, priorities, full review, one issue, one pull request, pull request risks, duplicates, security reports, missing information, release checks, maintenance, weekly brief and waiting approvals. Anything else becomes a search of the repository.
 
-## Repository Flow
+How a question finds its analysis, in this order:
 
-Paste Repository -> RHD Syncs -> RHD Builds Context -> RHD Investigates -> RHD Validates Evidence -> RHD Prioritizes -> RHD Recommends -> Human Approves
+1. Fixed rules for clear wordings and for numbers such as "issue 9".
+2. A question that names something in the repository, for example a file or a word from its titles, becomes a search.
+3. The most similar of about 350 example questions, in English and Hinglish (`services/question_examples.py`).
+4. A connected language model, if there is one. It may only pick from the list.
+5. A guess. The answer then says that it is a guess, and suggests the nearest other questions.
 
-RHD accepts either:
+[evaluation.md](evaluation.md) has the measured accuracy.
 
-- `https://github.com/owner/repository`
-- `owner/repository`
+## Parts of an answer
 
-The configured demo repository can be write-enabled through the existing human approval and policy gate. Arbitrary public repositories are treated as read-only analysis targets.
+| Part | Meaning |
+| --- | --- |
+| Verified facts | Taken from stored GitHub data, each with a source |
+| Interpretations | What a rule concludes from facts, with the reason |
+| Hypotheses | Possible explanations that need checking |
+| Unknowns | What the data does not show |
+| Confidence | High, medium or low, with the reason. It is not a probability |
 
-## Controlled Intents
-
-- `FULL_REPOSITORY_REVIEW`
-- `HEALTH_EXPLANATION`
-- `TOP_PRIORITIES`
-- `ISSUE_LOOKUP`
-- `DUPLICATE_ANALYSIS`
-- `SECURITY_REVIEW`
-- `RELEASE_ANALYSIS`
-- `PR_ANALYSIS`
-- `NEEDS_INFORMATION`
-- `REPOSITORY_SEARCH`
-- `MAINTAINER_BRIEF`
-- `ACTION_RECOMMENDATION`
-- `UNKNOWN`
-
-Unknown or adversarial requests are refused when they ask RHD to fabricate evidence, ignore repository data, disclose secrets, or perform uncontrolled external action.
-
-## Tool Orchestration
-
-RHD routes questions to existing RepoGuardian capabilities:
-
-- repository metadata
-- repository health
-- issue search
-- project-aware RAG
-- duplicate analysis
-- issue completeness
-- issue classification
-- priority analysis
-- security signals
-- release regression
-- related PR retrieval
-- evidence retrieval
-- review queue
-- weekly brief
-- audit context
-
-Every response includes an operational RHD investigation trace. The trace lists tools and data categories used; it does not expose private reasoning.
-
-## Deterministic Fallback
-
-`OPENAI_API_KEY` is optional. Without it, RHD remains active through deterministic intent routing and structured response templates. The UI reports live language model status separately from RHD intelligence status.
-
-## Source Grounding
-
-Repository facts must come from synchronized repository data, repository analytics, indexed evidence, or verified issue/PR/release records. If there is insufficient evidence, RHD says so instead of guessing.
-
-## Future Roadmap
-
-Repository comparison can build on the same review schema by producing two repository-scoped RHD reviews and comparing health, backlog, response, security, and release stability.
-
-Private repository support should use a GitHub App, organization installation, fine-grained permissions, RBAC, SSO, and tenant isolation. The current public repository onboarding path remains read-only outside the demo write allow-list.
+RHD refuses to invent evidence. Follow-up questions such as "Who opened it?" refer to the last issue or pull request.

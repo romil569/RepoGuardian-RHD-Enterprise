@@ -1,13 +1,13 @@
-import { Sidebar } from "@/components/ui/sidebar";
-import { RepositoryWorkspace } from "@/components/repository/repository-workspace";
+import type { Metadata } from "next";
+import { Suspense } from "react";
+import { RepositoriesView } from "@/components/repo/repositories";
 
-export default function RepositoriesPage() {
+export const metadata: Metadata = { title: "Repositories" };
+
+export default function Page() {
   return (
-    <main className="flex min-h-screen flex-col md:flex-row">
-      <Sidebar />
-      <section className="min-w-0 flex-1 px-5 py-6 md:px-8">
-        <RepositoryWorkspace />
-      </section>
-    </main>
+    <Suspense>
+      <RepositoriesView />
+    </Suspense>
   );
 }

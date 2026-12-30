@@ -1,52 +1,33 @@
-# MCP Server
+# MCP server
 
-Status: `IMPLEMENTED` for stdio, `ROADMAP` for authenticated remote Streamable HTTP.
-
-The MCP server lives in `mcp-server/` and uses the official TypeScript v2 split SDK packages:
-
-- `@modelcontextprotocol/server`
-- `@modelcontextprotocol/client`
-
-## stdio
+It lets an MCP client such as Claude Code or Cursor use a running RepoGuardian. It works over stdio and only talks to your own API.
 
 ```powershell
-cd C:\Users\HP\Desktop\RepoGuardian\mcp-server
-npm install
+cd mcp-server
+npm ci
 $env:REPOGUARDIAN_API_URL="http://127.0.0.1:8000"
 npm start
 ```
 
+If the API needs a token, set `REPOGUARDIAN_MCP_TOKEN` to its `API_ACCESS_TOKEN`.
+
 ## Tools
 
-- `rhd_search_repository`
-- `rhd_full_review`
-- `rhd_health_review`
-- `rhd_daily_priorities`
-- `rhd_generate_report`
-- `rhd_get_review_queue`
-- `rhd_prepare_action`
+| Tool | Purpose |
+| --- | --- |
+| `rhd_list_repositories` | Connected repositories and their ids. Call it first |
+| `rhd_search_repository` | Search issues, pull requests, releases, documents and code |
+| `rhd_generate_report` | Answer a question with sources |
+| `rhd_full_review`, `rhd_health_review`, `rhd_daily_priorities` | Overall state and priorities |
+| `rhd_investigate_issue`, `rhd_pr_risk` | One issue, one pull request |
+| `rhd_release_readiness`, `rhd_maintenance_review`, `rhd_weekly_brief` | Assessments |
+| `rhd_get_review_queue` | Suggestions waiting for a decision |
+| `rhd_prepare_action` | Describes a change. It is never executed, and it does not appear under Approvals |
 
-Write-gated tools are annotated as destructive and require human approval. The MCP server does not execute external GitHub writes.
+No tool writes to GitHub or approves anything. Some store their result in RepoGuardian.
 
-## Resources
+Resources: `repoguardian://system/status`, `repo://{owner}/{name}/summary`, `repo://{owner}/{name}/health`. Prompts: `rhd-full-review`, `rhd-security-review`, `rhd-release-readiness`, `rhd-engineering-manager-report`.
 
-- `repoguardian://system/status`
-- `repo://{owner}/{name}/summary`
-- `repo://{owner}/{name}/health`
+`npm test` uses a stand-in API. With `REPOGUARDIAN_API_URL` set, it calls every tool on that API instead, including an investigation of issue 9 and pull request 105, so use it only with the synthetic test server (`backend/tests/e2e_server.py`), and connect and analyze the sample repository there first. Otherwise the test stops because there is nothing to read.
 
-## Prompts
-
-- `rhd-full-review`
-- `rhd-security-review`
-- `rhd-release-readiness`
-- `rhd-engineering-manager-report`
-
-## Tests
-
-```powershell
-cd mcp-server
-npm run typecheck
-npm test
-```
-
-Remote MCP over Streamable HTTP is a deployment roadmap item until authentication, rate limiting, and repository membership checks are wired for a public endpoint.
+It was not yet tried inside a real MCP client, and there is no remote (HTTP) version.

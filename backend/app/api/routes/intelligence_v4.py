@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db.models import Repository
@@ -18,22 +18,22 @@ router = APIRouter(prefix="/api/v4", tags=["rhd-v4-intelligence"])
 
 class IncidentRequest(BaseModel):
     repository_id: int
-    query: str
+    query: str = Field(min_length=1, max_length=2000)
 
 
 class RagPipelineRequest(BaseModel):
     repository_id: int
-    query: str = "What changed recently and what evidence supports it?"
-    top_k: int = 8
+    query: str = Field(default="What changed recently?", min_length=1, max_length=2000)
+    top_k: int = Field(default=8, ge=1, le=25)
 
 
 class SecurityProbeRequest(BaseModel):
-    text: str
+    text: str = Field(max_length=20_000)
 
 
 class AgentRunRequest(BaseModel):
-    repository_id: int | None = None
-    objective: str = "Assess repository intelligence posture"
+    repository_id: int
+    objective: str = Field(default="Assess this repository", min_length=1, max_length=2000)
 
 
 @router.get("/mission-control")
@@ -48,8 +48,7 @@ def rhd_v4_agent_mesh() -> dict[str, object]:
 
 @router.post("/agent-mesh/run")
 def rhd_v4_agent_run(request: AgentRunRequest, db: Session = Depends(get_db)) -> dict[str, object]:
-    if request.repository_id is not None:
-        _require_repo(db, request.repository_id)
+    _require_repo(db, request.repository_id)
     return run_supervised_read_only_plan(db, request.repository_id, request.objective, run_type="v4_read_only")
 
 

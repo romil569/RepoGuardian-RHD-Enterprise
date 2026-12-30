@@ -9,8 +9,7 @@ from app.agents.tools.analysis import (
     classify_issue,
     get_recent_releases,
 )
-from app.core.config import settings
-from app.db.models import AgentExecutionStep, EscalationDecision, Investigation, InvestigationEvidence, Issue
+from app.db.models import AgentExecutionStep, Comment, EscalationDecision, Investigation, InvestigationEvidence, Issue
 from app.rag.retriever import search_repository_history
 from app.services.action_recommendations import generate_recommendation_for_investigation, recommendation_dict
 from app.services.advanced_intelligence import (
@@ -69,7 +68,7 @@ class InvestigationOrchestrator:
 
         query = f"{issue.title}\n{issue.body or ''}"
         start = perf_counter()
-        context = search_repository_history(self.db, issue.repository_id, query, top_k=5)
+        context = search_repository_history(self.db, issue.repository_id, query, top_k=6)
         self._step("search_repository_history", "SUCCESS", f"{len(context)} results", {"count": len(context)}, start)
 
         start = perf_counter()
@@ -95,7 +94,7 @@ class InvestigationOrchestrator:
         self._step("analyze_release_regression", "SUCCESS", str(release_regression["regression_state"]), release_regression, start)
 
         start = perf_counter()
-        priority = analyze_priority(issue, str(classification["category"]), duplicate_analysis, completeness, security, release_regression)
+        priority = analyze_priority(issue, str(classification["category"]), duplicate_analysis, completeness, security, release_regression, self.db.query(Comment).filter_by(issue_id=issue.id).count())
         self._step("calculate_priority", "SUCCESS", str(priority["level"]), priority, start)
 
         start = perf_counter()
@@ -111,10 +110,11 @@ class InvestigationOrchestrator:
                 "title": item.title,
                 "source_url": item.source_url,
                 "retrieval_score": item.relevance_score,
-                "why_relevant": "Retrieved from synchronized repository history for this issue investigation.",
+                "why_relevant": "Shares these terms with the issue: " + ", ".join(item.matched_terms[:6]),
             }
-            for item in context[:4]
-        ]
+            for item in context
+            if not (item.source_type == "ISSUE" and item.source_id == issue.id)
+        ][:4]
         pr_by_number = {pr.github_pr_number: pr for pr in issue.repository.pull_requests}
         for pr_item in related_prs[:2]:
             pr = pr_by_number.get(int(pr_item["number"]))
@@ -137,9 +137,7 @@ class InvestigationOrchestrator:
         if not valid_evidence:
             self._step("collect_evidence", "INSUFFICIENT_EVIDENCE", "No verified evidence was available")
 
-        summary = f"Issue #{issue.github_issue_number} is classified as {classification['category']} with priority {priority['level']}."
-        if not settings.openai_api_key:
-            summary += " Live AI provider is not configured; deterministic repository tools produced this assessment."
+        summary = f"Issue #{issue.github_issue_number} is classified as {str(classification['category']).replace('_', ' ').lower()} with {str(priority['level']).lower()} priority. Rules over synced data produced this; no code was run and no language model was used."
         investigation = Investigation(
             repository_id=issue.repository_id,
             issue_id=issue.id,

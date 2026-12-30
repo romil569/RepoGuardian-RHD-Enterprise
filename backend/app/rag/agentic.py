@@ -1,23 +1,28 @@
+"""Query planning, retrieval and grounding checks for one repository."""
+
 from __future__ import annotations
 
+import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import StrEnum
 from math import log2
 
 from sqlalchemy.orm import Session
 
-from app.db.models import IndexedDocument, Issue, PullRequest, Release
+from app.db.models import Issue, PullRequest, Release
 from app.rag.retriever import SearchResult, search_repository_history
-from app.services.rhd import route_intent
-from app.services.text import snippet, vectorize
+from app.services.evidence import verify_evidence_source
+from app.services.issue_analysis import GENERIC
+from app.services.text import snippet, tokenize
+
+MIN_RELEVANCE = 0.12
 
 
 class RetrievalStrategy(StrEnum):
     BM25 = "BM25"
-    DENSE = "DENSE"
+    TFIDF = "TFIDF"
     CODE = "CODE"
-    GRAPH = "GRAPH"
     RECENT = "RECENT"
     RELEASE = "RELEASE"
     PR = "PR"
@@ -28,75 +33,102 @@ class RetrievalStrategy(StrEnum):
 class QueryPlan:
     intent: str
     strategies: list[RetrievalStrategy]
-    max_candidates: int = 12
+    max_candidates: int = 24
     reason_codes: tuple[str, ...] = ()
+    boosts: dict[str, float] | None = None
+    about_code: bool = False
 
 
-@dataclass(frozen=True)
-class EvidenceCandidate:
-    repository_id: int
-    source_type: str
-    source_id: int
-    github_number: int | None
-    title: str
-    snippet: str
-    source_url: str | None
-    score: float
-    retrievers: tuple[str, ...]
+def _mentions(text: str, *patterns: str) -> bool:
+    return any(re.search(rf"\b(?:{pattern})", text) for pattern in patterns)
 
 
 def plan_query(question: str) -> QueryPlan:
-    intent = route_intent(question)
+    """Choose which kinds of evidence to favour. Every plan starts from both lexical rankers."""
+    from app.services.intents import is_code_question, route_intent
+
     text = question.lower()
-    strategies: list[RetrievalStrategy] = [RetrievalStrategy.BM25, RetrievalStrategy.DENSE]
-    reasons = ["lexical_semantic_baseline"]
-    if any(term in text for term in ["release", "regression", "after", "v1.", "broke"]):
-        strategies.extend([RetrievalStrategy.RELEASE, RetrievalStrategy.PR, RetrievalStrategy.RECENT])
+    strategies = [RetrievalStrategy.BM25, RetrievalStrategy.TFIDF]
+    reasons = ["lexical_baseline"]
+    boosts: dict[str, float] = {}
+    if _mentions(text, r"releases?\b", r"regress", r"v\d+\.", r"broke\b", r"changelog"):
+        strategies += [RetrievalStrategy.RELEASE, RetrievalStrategy.PR, RetrievalStrategy.RECENT]
+        boosts |= {"release": 1.5, "pull_request": 1.2}
         reasons.append("release_temporal_context")
-    if any(term in text for term in ["pr", "pull request", "blast radius", "change"]):
-        strategies.extend([RetrievalStrategy.PR, RetrievalStrategy.CODE, RetrievalStrategy.GRAPH])
-        reasons.append("change_risk_context")
-    if any(term in text for term in ["code", "symbol", "function", "file", "root cause", "stack"]):
-        strategies.extend([RetrievalStrategy.CODE, RetrievalStrategy.GRAPH])
+    if _mentions(text, r"prs?\b", r"pull requests?", r"blast radius", r"merged?\b"):
+        strategies.append(RetrievalStrategy.PR)
+        boosts["pull_request"] = 1.5
+        reasons.append("change_context")
+    about_code = is_code_question(question) and not _mentions(text, r"tests?\b", r"changelog", r"history", r"issues?\b", r"tickets?\b", r"prs?\b", r"pull requests?")
+    if about_code or _mentions(text, r"code\b", r"functions?\b", r"class(?:es)?\b", r"files?\b", r"modules?\b", r"implement", r"where is", r"how does", r"defined", r"stack ?trace"):
+        strategies.append(RetrievalStrategy.CODE)
+        boosts |= {"code": 2.0, "doc": 1.0}
         reasons.append("code_context")
-    if any(term in text for term in ["security", "secret", "credential", "vulnerability"]):
-        strategies.extend([RetrievalStrategy.ISSUE, RetrievalStrategy.CODE])
-        reasons.append("security_evidence_context")
-    if intent in {"DUPLICATE_ANALYSIS", "ISSUE_LOOKUP", "NEEDS_INFORMATION", "TOP_PRIORITIES"}:
+    if _mentions(text, r"issues?\b", r"bugs?\b", r"reports?\b", r"duplicates?\b"):
         strategies.append(RetrievalStrategy.ISSUE)
-        reasons.append("issue_backlog_context")
-    deduped = list(dict.fromkeys(strategies))
-    return QueryPlan(intent=intent, strategies=deduped, reason_codes=tuple(reasons))
+        boosts["issue"] = 1.4
+        reasons.append("issue_context")
+    if _mentions(text, r"recent", r"latest", r"this week", r"what changed", r"lately"):
+        strategies.append(RetrievalStrategy.RECENT)
+        reasons.append("recency_context")
+    return QueryPlan(route_intent(question), list(dict.fromkeys(strategies)), reason_codes=tuple(reasons), boosts=boosts, about_code=about_code)
+
+
+SCAFFOLDING = re.compile(r"\b(?:which|what|where|how|files?|functions?|class(?:es)?|modules?|code|handle[sd]?|implement(?:ed|s)?|defined|located|happens?|works?|logic|does|when|show me|find)\b", re.I)
+
+
+def _subject(question: str) -> str:
+    """The question without its frame: "which file handles cookies" is about cookies, not files."""
+    subject = SCAFFOLDING.sub(" ", question)
+    return subject if tokenize(subject) else question
 
 
 def retrieve_agentic_evidence(db: Session, repository_id: int, question: str, top_k: int = 8) -> dict[str, object]:
+    top_k = max(1, min(top_k, 25))
     plan = plan_query(question)
-    candidates: dict[tuple[str, int], EvidenceCandidate] = {}
-    for strategy in plan.strategies:
-        for candidate in _retrieve_for_strategy(db, repository_id, question, strategy, plan.max_candidates):
-            key = (candidate.source_type, candidate.source_id)
-            existing = candidates.get(key)
-            if existing:
-                merged_retrievers = tuple(dict.fromkeys([*existing.retrievers, *candidate.retrievers]))
-                candidates[key] = EvidenceCandidate(
-                    repository_id=existing.repository_id,
-                    source_type=existing.source_type,
-                    source_id=existing.source_id,
-                    github_number=existing.github_number,
-                    title=existing.title,
-                    snippet=existing.snippet,
-                    source_url=existing.source_url,
-                    score=round(existing.score + candidate.score * 0.4, 4),
-                    retrievers=merged_retrievers,
-                )
-            else:
-                candidates[key] = candidate
-    ranked = sorted(candidates.values(), key=lambda item: item.score, reverse=True)[:top_k]
-    critic = evidence_critic(repository_id, ranked)
+    results = [item for item in search_repository_history(db, repository_id, _subject(question), plan.max_candidates, boosts=plan.boosts, about_code=plan.about_code) if item.relevance_score >= MIN_RELEVANCE]
+    if results:
+        # Far weaker than the best match means a stray common word, not an answer.
+        floor = results[0].relevance_score * 0.3
+        results = [item for index, item in enumerate(results) if index == 0 or item.relevance_score >= floor and not set(item.matched_terms) <= GENERIC]
+    if RetrievalStrategy.RECENT in plan.strategies and len(results) < top_k:
+        # A question about recent change can be answered by date even when no words match.
+        seen = {(item.source_type, item.source_id) for item in results}
+        results += [item for item in _recent(db, repository_id, top_k) if (item.source_type, item.source_id) not in seen]
+    evidence = results[:top_k]
     return {
         "plan": {"intent": plan.intent, "strategies": [item.value for item in plan.strategies], "reason_codes": list(plan.reason_codes)},
-        "evidence": [item.__dict__ for item in ranked],
-        "critic": critic,
+        "evidence": [asdict(item) | {"score": item.relevance_score, "retrievers": list(item.retrievers), "matched_terms": list(item.matched_terms)} for item in evidence],
+        "critic": evidence_critic(db, repository_id, evidence),
+    }
+
+
+def _recent(db: Session, repository_id: int, limit: int) -> list[SearchResult]:
+    def row(kind: str, item, number: int | None, title: str, body: str | None) -> SearchResult:  # noqa: ANN001
+        return SearchResult(repository_id, kind, item.id, number, title, snippet(body or title, title), item.html_url, MIN_RELEVANCE, retrievers=("RECENT",))
+
+    releases = db.query(Release).filter_by(repository_id=repository_id).order_by(Release.published_at.desc().nullslast()).limit(2)
+    prs = db.query(PullRequest).filter_by(repository_id=repository_id).order_by(PullRequest.updated_at.desc().nullslast()).limit(limit)
+    issues = db.query(Issue).filter_by(repository_id=repository_id).order_by(Issue.updated_at.desc().nullslast()).limit(limit)
+    rows = [row("RELEASE", item, None, item.name or item.tag, item.body) for item in releases]
+    rows += [row("PULL_REQUEST", item, item.github_pr_number, item.title, item.body) for item in prs]
+    return rows + [row("ISSUE", item, item.github_issue_number, item.title, item.body) for item in issues]
+
+
+def evidence_critic(db: Session, repository_id: int, candidates: list[SearchResult]) -> dict[str, object]:
+    """Check that every item belongs to this repository and still exists in the synced data."""
+    foreign = [item for item in candidates if item.repository_id != repository_id]
+    missing = [item for item in candidates if not verify_evidence_source(db, repository_id, item.source_type, item.source_id)]
+    source_mix = Counter(item.source_type for item in candidates)
+    best = max((item.relevance_score for item in candidates), default=0.0)
+    coverage = "NONE" if not candidates else "HIGH" if best >= 0.6 and len(candidates) >= 3 else "MEDIUM" if best >= 0.3 else "LOW"
+    return {
+        "status": "FAILED" if foreign or missing else "PASSED",
+        "repository_isolation_violations": len(foreign),
+        "unverifiable_sources": len(missing),
+        "grounding_coverage": coverage,
+        "best_score": round(best, 4),
+        "source_mix": dict(source_mix),
     }
 
 
@@ -104,73 +136,14 @@ def describe_rag_pipeline() -> dict[str, object]:
     return {
         "status": "ACTIVE_DETERMINISTIC",
         "stages": [
-            {"name": "intent_router", "implementation": "deterministic RHD intent routing", "status": "active"},
-            {"name": "query_planner", "implementation": "strategy planner over BM25, dense token vectors, code, graph, release, PR, issue, and recency retrieval", "status": "active"},
-            {"name": "hybrid_retrieval", "implementation": "repository-scoped indexed documents plus synced issue/PR/release records", "status": "active"},
-            {"name": "score_fusion", "implementation": "retriever-aware score merging with duplicate source collapse", "status": "active"},
-            {"name": "reranking", "implementation": "deterministic evidence ranking; cross-encoder reranking is optional and not reported as active without a configured model", "status": "deterministic"},
-            {"name": "graph_expansion", "implementation": "repository graph and code-document candidates when indexed", "status": "active_when_indexed"},
-            {"name": "grounding_validator", "implementation": "repository isolation, source mix, and evidence coverage critic", "status": "active"},
+            {"name": "intent_router", "implementation": "Rule-based routing of the question to an answer workflow", "status": "active"},
+            {"name": "query_planner", "implementation": "Chooses which evidence types to favour from the wording of the question", "status": "active"},
+            {"name": "hybrid_retrieval", "implementation": "BM25 plus TF-IDF cosine over issues, pull requests, releases, documentation and source passages", "status": "active"},
+            {"name": "score_fusion", "implementation": "Reciprocal rank fusion scaled by how much of the question is covered", "status": "active"},
+            {"name": "neural_embeddings", "implementation": "Not used. No embedding model or cross-encoder runs in this version", "status": "not_implemented"},
+            {"name": "grounding_validator", "implementation": "Repository isolation and source-existence checks on every evidence item", "status": "active"},
         ],
-        "privacy": "Repository content is scoped to one repository and private repository external-model use requires explicit authorization.",
-    }
-
-
-def _retrieve_for_strategy(db: Session, repository_id: int, question: str, strategy: RetrievalStrategy, limit: int) -> list[EvidenceCandidate]:
-    if strategy in {RetrievalStrategy.BM25, RetrievalStrategy.DENSE}:
-        return [_from_search_result(result, strategy) for result in search_repository_history(db, repository_id, question, top_k=limit)]
-    if strategy == RetrievalStrategy.RECENT:
-        docs = db.query(IndexedDocument).filter_by(repository_id=repository_id).order_by(IndexedDocument.indexed_at.desc()).limit(limit).all()
-        return [_from_document(doc, question, strategy, 0.2) for doc in docs]
-    if strategy == RetrievalStrategy.RELEASE:
-        releases = db.query(Release).filter_by(repository_id=repository_id).order_by(Release.published_at.desc().nullslast()).limit(limit).all()
-        return [_candidate(repository_id, "release", item.id, None, item.tag, item.body or item.name or item.tag, item.html_url, 0.55, strategy) for item in releases]
-    if strategy == RetrievalStrategy.PR:
-        prs = db.query(PullRequest).filter_by(repository_id=repository_id).order_by(PullRequest.updated_at.desc().nullslast()).limit(limit).all()
-        return [_candidate(repository_id, "pull_request", item.id, item.github_pr_number, item.title, item.body or item.title, item.html_url, 0.45, strategy) for item in prs]
-    if strategy == RetrievalStrategy.ISSUE:
-        issues = db.query(Issue).filter_by(repository_id=repository_id).order_by(Issue.updated_at.desc().nullslast()).limit(limit).all()
-        return [_candidate(repository_id, "issue", item.id, item.github_issue_number, item.title, item.body or item.title, item.html_url, 0.4, strategy) for item in issues]
-    if strategy in {RetrievalStrategy.CODE, RetrievalStrategy.GRAPH}:
-        docs = db.query(IndexedDocument).filter_by(repository_id=repository_id, source_type="code").limit(limit).all()
-        return [_from_document(doc, question, strategy, 0.5 if strategy == RetrievalStrategy.CODE else 0.35) for doc in docs]
-    return []
-
-
-def _from_search_result(result: SearchResult, strategy: RetrievalStrategy) -> EvidenceCandidate:
-    return EvidenceCandidate(
-        repository_id=result.repository_id,
-        source_type=result.source_type,
-        source_id=result.source_id,
-        github_number=result.github_number,
-        title=result.title,
-        snippet=result.snippet,
-        source_url=result.source_url,
-        score=result.relevance_score,
-        retrievers=(strategy.value,),
-    )
-
-
-def _from_document(doc: IndexedDocument, question: str, strategy: RetrievalStrategy, base_score: float) -> EvidenceCandidate:
-    query_vector = vectorize(question)
-    keyword_hits = sum(1 for token in query_vector if token in (doc.text or "").lower() or token in doc.title.lower())
-    score = base_score + min(keyword_hits * 0.04, 0.24)
-    return _candidate(doc.repository_id, doc.source_type, doc.source_id, doc.github_number, doc.title, doc.text, doc.source_url, score, strategy)
-
-
-def _candidate(repository_id: int, source_type: str, source_id: int, github_number: int | None, title: str, text: str, source_url: str | None, score: float, strategy: RetrievalStrategy) -> EvidenceCandidate:
-    return EvidenceCandidate(repository_id, source_type, source_id, github_number, title, snippet(text, title), source_url, round(score, 4), (strategy.value,))
-
-
-def evidence_critic(repository_id: int, candidates: list[EvidenceCandidate]) -> dict[str, object]:
-    violations = [item for item in candidates if item.repository_id != repository_id]
-    source_mix = Counter(item.source_type for item in candidates)
-    coverage = "HIGH" if len(candidates) >= 5 and len(source_mix) >= 2 else "MEDIUM" if candidates else "LOW"
-    return {
-        "status": "FAILED" if violations else "PASSED",
-        "repository_isolation_violations": len(violations),
-        "grounding_coverage": coverage,
-        "source_mix": dict(source_mix),
+        "privacy": "Retrieval is limited to one repository inside the database query.",
     }
 
 
@@ -181,12 +154,5 @@ def evaluate_retrieval(retrieved_ids: list[str], relevant_ids: set[str], k: int 
     precision = sum(hits) / k if k else 0.0
     reciprocal_rank = next((1 / (idx + 1) for idx, item in enumerate(top) if item in relevant_ids), 0.0)
     dcg = sum(hit / log2(idx + 2) for idx, hit in enumerate(hits))
-    ideal_hits = [1] * min(len(relevant_ids), k)
-    idcg = sum(hit / log2(idx + 2) for idx, hit in enumerate(ideal_hits))
-    ndcg = dcg / idcg if idcg else 0.0
-    return {
-        "recall_at_k": round(recall, 4),
-        "precision_at_k": round(precision, 4),
-        "mrr": round(reciprocal_rank, 4),
-        "ndcg": round(ndcg, 4),
-    }
+    idcg = sum(1 / log2(idx + 2) for idx in range(min(len(relevant_ids), k)))
+    return {"recall_at_k": round(recall, 4), "precision_at_k": round(precision, 4), "mrr": round(reciprocal_rank, 4), "ndcg": round(dcg / idcg if idcg else 0.0, 4)}

@@ -10,4 +10,7 @@ RUN python -m pip install --no-cache-dir -r /app/requirements.txt
 
 COPY backend/app /app/app
 
-CMD ["python", "-c", "print('RepoGuardian worker image ready. Configure Redis-backed worker entrypoint for production jobs.')"]
+RUN useradd --create-home --uid 10001 app && chown app /app
+USER app
+
+CMD ["python", "-m", "app.worker"]

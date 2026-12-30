@@ -3,15 +3,16 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.deps import block_in_public_mode
 from app.core.config import settings
 from app.db.models import Repository
 from app.db.session import get_db
 from app.ml.registry import model_status_cards
 from app.platform.deployment import enterprise_readiness
-from app.platform.model_gateway import ModelGateway, ModelRequest
+from app.platform.model_gateway import ModelRequest, get_gateway
 from app.platform.tool_registry import execute_tool, list_tools
 from app.rag.agentic import retrieve_agentic_evidence
 from app.db.session import engine
@@ -21,9 +22,9 @@ router = APIRouter(prefix="/api/platform", tags=["platform"])
 
 
 class ModelProbeRequest(BaseModel):
-    task: str = "intent"
-    prompt: str = "status probe"
-    repository_visibility: str = "public"
+    task: str = Field(default="probe", max_length=64)
+    prompt: str = Field(default="Reply with the word OK.", max_length=2000)
+    repository_visibility: str = Field(default="public", pattern="^(public|private)$")
 
 
 class CodeAnalyzeRequest(BaseModel):
@@ -34,8 +35,8 @@ class CodeAnalyzeRequest(BaseModel):
 
 class RagQueryRequest(BaseModel):
     repository_id: int
-    query: str
-    top_k: int = 8
+    query: str = Field(min_length=1, max_length=2000)
+    top_k: int = Field(default=8, ge=1, le=25)
 
 
 class ToolExecutionRequest(BaseModel):
@@ -46,13 +47,13 @@ class ToolExecutionRequest(BaseModel):
 
 @router.get("/model-gateway")
 def model_gateway_status() -> dict[str, object]:
-    gateway = ModelGateway.from_settings()
-    return {"providers": gateway.status(), "priority": gateway.priority}
+    gateway = get_gateway()
+    return {"active": gateway.active_provider(), "providers": gateway.status(), "priority": gateway.priority}
 
 
-@router.post("/model-gateway/probe")
+@router.post("/model-gateway/probe", dependencies=[Depends(block_in_public_mode)])
 def model_gateway_probe(request: ModelProbeRequest) -> dict[str, object]:
-    gateway = ModelGateway.from_settings()
+    gateway = get_gateway()
     response = gateway.generate(ModelRequest(task=request.task, prompt=request.prompt, repository_visibility=request.repository_visibility))
     return response.__dict__
 
@@ -74,10 +75,11 @@ def rhd_tools() -> dict[str, object]:
 
 @router.post("/tools/execute")
 def rhd_tool_execute(request: ToolExecutionRequest, db: Session = Depends(get_db)) -> dict[str, object]:
-    if settings.public_analysis_mode and not request.approved:
+    if settings.public_analysis_mode:
         raise HTTPException(status_code=403, detail="Public deployment does not allow anonymous tool execution")
     try:
-        return execute_tool(db, request.tool, request.payload, approved=request.approved)
+        # A caller cannot approve its own request, so `approved` in the body has no effect.
+        return execute_tool(db, request.tool, request.payload, approved=False)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -91,8 +93,8 @@ def rag_query(request: RagQueryRequest, db: Session = Depends(get_db)) -> dict[s
 
 @router.post("/code/analyze")
 def code_analyze(request: CodeAnalyzeRequest, db: Session = Depends(get_db)) -> dict[str, object]:
-    if settings.is_serverless:
-        raise HTTPException(status_code=403, detail="Local filesystem code scanning is disabled in serverless cloud mode")
+    if settings.is_serverless or settings.public_analysis_mode:
+        raise HTTPException(status_code=403, detail="Scanning local folders is off on a public or cloud deployment")
     if not db.get(Repository, request.repository_id):
         raise HTTPException(status_code=404, detail="Repository not found")
     path = Path(request.local_path).resolve()

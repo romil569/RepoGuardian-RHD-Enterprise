@@ -21,6 +21,10 @@ def check_rate_limit(key: str, scope: str, limit: int) -> bool:
 
 def _check_local_rate_limit(key: str, limit: int) -> bool:
     now = monotonic()
+    if len(_local_rate_buckets) > 10_000:
+        # Forget idle clients, so many addresses cannot exhaust memory.
+        for idle in [name for name, times in _local_rate_buckets.items() if not times or now - times[-1] > settings.rate_limit_window_seconds]:
+            del _local_rate_buckets[idle]
     bucket = _local_rate_buckets[key]
     while bucket and now - bucket[0] > settings.rate_limit_window_seconds:
         bucket.popleft()

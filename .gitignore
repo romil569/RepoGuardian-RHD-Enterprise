@@ -26,3 +26,5 @@ postgres-data/
 *.db
 .vercel
 .env.local
+logs/
+hdr-work/

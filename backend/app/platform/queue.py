@@ -99,10 +99,16 @@ class LocalJobQueue:
     def get(self, job_id: str) -> Job | None:
         return self.jobs.get(job_id)
 
+    def _forget_finished(self) -> None:
+        finished = [key for key, item in self.jobs.items() if item.status in {JobStatus.COMPLETED, JobStatus.FAILED}]
+        for key in finished[:-200]:
+            del self.jobs[key]
+
     def run_next(self, handlers: dict[JobType, Callable[[Job], Any]]) -> Job | None:
         if not self.pending:
             return None
         job = self.jobs[self.pending.pop(0)]
+        self._forget_finished()
         handler = handlers.get(job.job_type)
         if not handler:
             job.status = JobStatus.FAILED
@@ -135,6 +141,14 @@ class PostgresJobQueue:
         try:
             existing = db.query(DeploymentJob).filter_by(correlation_id=correlation).one_or_none()
             if existing and existing.status in {JobStatus.QUEUED.value, JobStatus.RUNNING.value}:
+                return _job_from_row(existing)
+            if existing:
+                # correlation_id is unique, so a finished job is queued again in place.
+                existing.status = JobStatus.QUEUED.value
+                existing.payload = payload
+                existing.attempts = existing.progress = 0
+                existing.error = existing.lease_until = existing.started_at = existing.completed_at = None
+                db.commit()
                 return _job_from_row(existing)
             row = DeploymentJob(
                 id=str(uuid.uuid4()),
@@ -169,6 +183,7 @@ class PostgresJobQueue:
             row = (
                 db.query(DeploymentJob)
                 .filter(DeploymentJob.status.in_([JobStatus.QUEUED.value, JobStatus.RUNNING.value]))
+                .filter(DeploymentJob.job_type.in_([item.value for item in handlers]))
                 .filter((DeploymentJob.lease_until.is_(None)) | (DeploymentJob.lease_until < now))
                 .order_by(DeploymentJob.created_at)
                 .with_for_update(skip_locked=True)
@@ -219,23 +234,12 @@ class PostgresJobQueue:
             db.close()
 
 
-class RedisJobQueue:
-    def __init__(self) -> None:
-        self.fallback = LocalJobQueue()
-
-    def enqueue(self, job_type: JobType, repository_id: int | None, payload: dict[str, Any], correlation_id: str | None = None) -> Job:
-        return self.fallback.enqueue(job_type, repository_id, payload, correlation_id)
-
-    def get(self, job_id: str) -> Job | None:
-        return self.fallback.get(job_id)
-
-    def run_next(self, handlers: dict[JobType, Callable[[Job], Any]]) -> Job | None:
-        return self.fallback.run_next(handlers)
-
-
 def create_job_queue() -> JobQueue:
-    if settings.queue_backend == "redis" and settings.redis_url:
-        return RedisJobQueue()
+    """The database queue for PostgreSQL, else an in-process queue.
+
+    There is no Redis implementation. QUEUE_BACKEND=redis is accepted for old
+    configurations and uses the in-process queue; the system status page says so.
+    """
     if settings.queue_backend == "postgres" and settings.database_url.startswith(("postgresql://", "postgresql+")):
         return PostgresJobQueue()
     return LocalJobQueue()

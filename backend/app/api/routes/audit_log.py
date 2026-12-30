@@ -7,9 +7,14 @@ from sqlalchemy.orm import Session
 
 from app.db.models import AuditLogEvent
 from app.db.session import get_db
-from app.services.audit import audit_event_dict
+from app.services.audit import audit_event_dict, verify_audit_chain
 
 router = APIRouter(prefix="/api/audit-log", tags=["audit-log"])
+
+
+@router.get("/verify")
+def verify_audit_log(db: Session = Depends(get_db)) -> dict[str, object]:
+    return verify_audit_chain(db)
 
 
 @router.get("")
@@ -35,5 +40,5 @@ def list_audit_log(
     if date_to:
         query = query.filter(AuditLogEvent.created_at <= date_to)
     total = query.count()
-    events = query.order_by(AuditLogEvent.created_at.desc()).offset(offset).limit(limit).all()
+    events = query.order_by(AuditLogEvent.id.desc()).offset(offset).limit(limit).all()
     return {"total": total, "limit": limit, "offset": offset, "items": [audit_event_dict(event) for event in events]}

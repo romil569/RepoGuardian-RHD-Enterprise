@@ -13,7 +13,14 @@ class Settings(BaseSettings):
     cors_origins: str = ""
     public_analysis_mode: bool = False
     enable_public_write_actions: bool = False
-    github_write_mode: str = "enabled"
+    # Read-only by default: external GitHub writes need an explicit opt-in.
+    github_write_mode: str = "disabled"
+    # Optional shared token. When set, every /api route needs "Authorization: Bearer <token>".
+    api_access_token: str | None = None
+    trusted_hosts: str = ""
+    trust_proxy_headers: bool = False
+    allow_unsigned_webhooks: bool = False
+    background_jobs_enabled: bool = True
     rate_limit_window_seconds: int = 60
     rate_limit_max_requests: int = 120
     rate_limit_expensive_max_requests: int = 8
@@ -69,10 +76,27 @@ class Settings(BaseSettings):
     max_public_prs: int = 35
     max_public_releases: int = 15
     max_public_comments_per_issue: int = 0
+    max_sync_issues: int = 300
+    max_sync_prs: int = 200
+    # Open work decides every finding, so it is read first and has its own, higher limit.
+    max_sync_open: int = 1000
+    max_sync_releases: int = 50
+    max_sync_commits: int = 200
+    max_sync_comments: int = 500
+    max_pr_file_lookups: int = 25  # one request each. Without a sign-in GitHub allows 60 an hour
+    max_pr_file_lookups_signed_in: int = 100
+    github_max_retries: int = 2
+    github_max_wait_seconds: int = 8
+    max_source_files_read: int = 600
+    max_single_file_requests: int = 40
+    max_archive_bytes: int = 40_000_000
+    max_code_chunks: int = 1500
     serverless_job_lease_seconds: int = 45
     max_rhd_steps: int = 12
     max_retrieval_results: int = 8
     max_code_file_bytes: int = 200_000
+    # Where handoff files for HDR are written. Empty means hdr-work beside the backend folder.
+    hdr_work_dir: str = ""
     code_scan_allowed_roots: str = ""
     max_ai_calls_per_investigation: int = 4
     max_tokens_per_review: int = 6000
@@ -94,10 +118,8 @@ class Settings(BaseSettings):
             raise ValueError("Duplicate comment threshold must be between 0 and 1")
         if not 0 <= self.needs_info_comment_threshold <= 100:
             raise ValueError("Needs-info comment threshold must be between 0 and 100")
-        if self.ai_provider_mode not in {"auto", "deterministic", "openai"}:
-            allowed = {"auto", "deterministic", "openai", "ollama", "groq", "openrouter"}
-            if self.ai_provider_mode not in allowed:
-                raise ValueError("AI provider mode must be auto, deterministic, openai, ollama, groq, or openrouter")
+        if self.ai_provider_mode not in {"auto", "deterministic", "openai", "ollama", "groq", "openrouter"}:
+            raise ValueError("AI provider mode must be auto, deterministic, openai, ollama, groq, or openrouter")
         if self.github_auth_mode not in {"auto", "cli", "app", "token"}:
             raise ValueError("GitHub auth mode must be auto, cli, app, or token")
         if self.deployment_mode not in {"LIGHTWEIGHT_LOCAL", "INDUSTRY_LOCAL", "MANAGED_CLOUD", "ENTERPRISE_AWS"}:
@@ -122,6 +144,12 @@ class Settings(BaseSettings):
             raise ValueError("Database pool sizing must be bounded and positive")
         if self.max_public_issues < 1 or self.max_public_prs < 1 or self.max_public_releases < 1:
             raise ValueError("Public GitHub sync limits must be positive")
+        if min(self.max_sync_open, self.max_sync_issues, self.max_sync_prs, self.max_sync_releases, self.max_sync_commits) < 1:
+            raise ValueError("GitHub sync limits must be positive")
+        if self.api_access_token is not None and self.api_access_token and len(self.api_access_token) < 16:
+            raise ValueError("API access token must be at least 16 characters")
+        if self.public_analysis_mode and self.enable_public_write_actions and not self.api_access_token:
+            raise ValueError("ENABLE_PUBLIC_WRITE_ACTIONS needs API_ACCESS_TOKEN, or every visitor could approve GitHub writes")
         if self.max_public_comments_per_issue < 0:
             raise ValueError("Public comments per issue cannot be negative")
 
@@ -130,6 +158,33 @@ class Settings(BaseSettings):
         if self.database_url.startswith("postgresql://"):
             return self.database_url.replace("postgresql://", "postgresql+psycopg://", 1)
         return self.database_url
+
+    @property
+    def sync_limits(self) -> dict[str, int]:
+        public = self.public_analysis_mode
+        return {
+            "issues": self.max_public_issues if public else self.max_sync_issues,
+            "pull_requests": self.max_public_prs if public else self.max_sync_prs,
+            "open_issues": self.max_public_issues if public else self.max_sync_open,
+            "open_pull_requests": self.max_public_prs if public else self.max_sync_open,
+            "releases": self.max_public_releases if public else self.max_sync_releases,
+            "commits": min(self.max_sync_commits, 100) if public else self.max_sync_commits,
+            "comments": 0 if public and not self.max_public_comments_per_issue else self.max_sync_comments,
+            "pr_files_signed_in": min(self.max_pr_file_lookups, 10) if public else max(self.max_pr_file_lookups, self.max_pr_file_lookups_signed_in),
+            "pr_files": min(self.max_pr_file_lookups, 10) if public else self.max_pr_file_lookups,
+        }
+
+    @property
+    def allowed_hosts(self) -> list[str]:
+        """Host names the API answers to. Local installs reject foreign names, which stops DNS rebinding."""
+        configured = [item.strip() for item in self.trusted_hosts.split(",") if item.strip()]
+        if configured:
+            return configured
+        return ["*"] if self.is_managed_cloud or self.app_env == "production" else ["localhost", "127.0.0.1", "[::1]", "testserver"]
+
+    @property
+    def runs_background_jobs(self) -> bool:
+        return self.background_jobs_enabled and not self.is_serverless
 
     @property
     def is_managed_cloud(self) -> bool:

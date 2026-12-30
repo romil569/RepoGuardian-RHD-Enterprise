@@ -1,10 +1,11 @@
-from app.db.models.repository import Repository
+from app.db.models.repository import HdrPreference, Repository
 from app.db.models.intelligence import (
     AgentExecutionStep,
     ActionRecommendation,
     AuditLogEvent,
     ArchitectureArtifact,
     Comment,
+    Commit,
     EscalationDecision,
     ConversationMessage,
     DeploymentJob,
@@ -36,9 +37,11 @@ __all__ = [
     "AuditLogEvent",
     "ArchitectureArtifact",
     "Comment",
+    "Commit",
     "ConversationMessage",
     "DeploymentJob",
     "EscalationDecision",
+    "HdrPreference",
     "HumanFeedback",
     "IndexedDocument",
     "Investigation",
