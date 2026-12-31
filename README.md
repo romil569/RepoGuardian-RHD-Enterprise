@@ -50,7 +50,7 @@ HDR fixes findings that you choose. It uses [Ollama](https://ollama.com/download
 
 1. Install and start Ollama. The Fixes page suggests a model for your computer and shows the command to download it.
 2. Open **Fixes** and press **Connect HDR**. When the connection is real, the Command Deck opens.
-3. Read the plan, tick what HDR may fix, and approve. HDR writes a test that fails, makes the smallest fix, runs all tests, and asks you before each local commit.
+3. Choose **Fast** (the default) or **Careful**, for hard bugs. Read the plan, tick what HDR may fix, and approve. HDR writes a test that fails, makes the smallest fix, runs all tests, and asks you before each local commit.
 
 HDR never pushes. The default is **Report only**. It fixes code only in Python projects that have pytest tests. In other projects it writes plans and corrects documents. More in [hdr.md](docs/hdr.md).
 
@@ -77,9 +77,10 @@ The findings come from rules, not from a language model. If you connect one (Oll
 
 | | |
 | --- | --- |
-| Tests | 433 backend and HDR tests, 104 browser tests and the MCP checks pass |
+| Tests | 640 backend and HDR tests, 128 browser tests and the MCP checks pass |
+| Speed on one laptop (RTX 5050 8 GB) | First results of a normal repository in about 6 seconds, the full report in about 17, a refresh in about 4 |
 | Tried for real | Windows 11, and read-only analyses of four public repositories, compared with GitHub. About 3 of 4 statements were right on repositories it had never seen |
-| Not tried yet | Private repositories on live GitHub, posting to GitHub, CI on GitHub, or a real cloud model |
+| Not tried yet | Private repositories on live GitHub, posting to GitHub, CI on GitHub, a real cloud model, Firefox and Safari |
 | Public demo | <https://repoguardian-rhd.vercel.app> runs an earlier version |
 | Not included | User accounts, GitHub App sign-in, meaning-based search, trained models |
 

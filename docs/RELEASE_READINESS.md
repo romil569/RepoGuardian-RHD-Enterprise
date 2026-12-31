@@ -1,6 +1,6 @@
 # Release readiness
 
-30 December 2026.
+31 December 2026.
 
 | Release | Verdict |
 | --- | --- |
@@ -17,18 +17,19 @@
 
 | Area | Automated | For real | Deployed | Still needed |
 | --- | --- | --- | --- | --- |
-| Backend and API | Yes, 401 tests | Yes, on Windows and Linux | No | |
-| Web app | Yes, 104 browser tests in Chrome. One clicks every control in four layouts | Yes, on Windows | No | Firefox, Safari and a screen reader |
+| Backend and API | Yes | Yes, on Windows and Linux | No | |
+| Web app | Yes, 128 browser tests in Chrome. One clicks every control in four layouts | Yes, in Chrome and Edge on Windows | No | Firefox, Safari and a screen reader |
 | Reading public repositories | Yes, against synthetic responses | Yes, four repositories compared with GitHub | No | |
 | Reading a private repository | Yes, against synthetic responses | **Not tested** | No | One analysis with your sign-in |
 | Posting approved comments and labels | Yes, against synthetic GitHub | **Not tested** | Off | Your decision to turn it on |
 | Webhooks | Yes | **Not tested** | No | A secret and a public address |
 | SQLite | Yes | Yes | - | |
-| PostgreSQL 16 | Yes, 69 tests | Yes, with migrations, on Linux | No | Migration of the hosted database |
-| Ollama, Groq, OpenRouter, OpenAI | Yes, against a stand-in | **Not tested** | No | A key and one try each |
-| HDR | Yes, 30 tests, plus 20 of the backend tests | Yes, up to the plan, with Claude Code on Windows 11 | - | A real fix that you approve |
+| PostgreSQL 16 | Yes, 81 tests | Yes, with migrations, on Linux | No | Migration of the hosted database |
+| Rephrasing answers with Ollama, Groq, OpenRouter or OpenAI | Yes, against a stand-in | **Not tested** | No | A key and one try each |
+| HDR with a local model | Yes | Yes, on Windows 11 with Ollama: connect, plan, stop, commit, undo and put back. Fixes measured on 20 small bugs, see [hdr.md](hdr.md) | - | Your own look at every change |
+| HDR in Claude Code | Yes, 37 tests | Up to the plan only | - | A real fix that you approve |
 | MCP server | Yes | Yes, with the real API | - | One try inside your MCP client |
-| Windows scripts | One check of the start address | Yes, five runs on Windows 11 | - | |
+| Windows scripts | One check of the start address | Yes, with a new setup that followed only the README | - | |
 | Containers | CI job written | Images built and the full set ran on Linux with one real analysis on 2026-12-30. Docker Desktop **not tested** | No | One run on Docker Desktop |
 | CI | - | **Not run on GitHub.** Its commands ran locally | - | A push |
 | AWS Terraform | No | No | No | It is a skeleton without resources |
@@ -37,19 +38,18 @@ The public site at `repoguardian-rhd.vercel.app` still runs the old version. It 
 
 ## Test results
 
-The raw output is in [test-logs](test-logs).
-
-These ran in one pass after the last change to the code.
+Run on 31 December 2026.
 
 | Command | Result |
 | --- | --- |
-| `pytest -q` | 431 passed |
-| Product flow, attack, access and HDR handoff tests on PostgreSQL 16 | 69 passed |
+| `pytest -q` in `backend`, Windows 11 | 601 passed. A few more were added after that and passed |
+| HDR plugin tests, Windows 11 | 36 passed, 1 skipped, which cannot run on Windows |
+| Product flow, sync, attack, access and HDR handoff tests on PostgreSQL 16, with migrations up, down and up | 81 passed |
 | `npm run lint`, `typecheck`, `build` (frontend) | Passed |
-| `npm run e2e` on the production build | 104 passed, 4 skipped by design |
+| `npm run e2e` on the production build | 128 passed, 4 skipped by design (Linux) |
 | `npm run typecheck`, `npm test` (MCP) | Passed |
 
-On Windows 11 the backend tests passed in every run, the last time with 377 tests. After that run the "database is locked" error, the row limit of the Issues page and a few rules were fixed. **The final version ran on Linux only.** Its scripts are the same as in the Windows runs. The browser tests ran on Windows once, before the last changes.
+The containers were built on 30 December and not again after the speed changes.
 
 The browser tests cover the ten steps: open, connect, analyze, watch progress, read findings, open evidence, ask follow-ups, see recommendations, approve and reject, and find both in the audit log.
 
@@ -68,6 +68,7 @@ The browser tests cover the ten steps: open, connect, analyze, watch progress, r
 - Everything that is open is read, up to 1,000 issues and 1,000 pull requests. Older closed work stops at 300 issues and 200 pull requests, and source at 600 files. The app says when a limit was reached.
 - Changed files are read for up to 100 open pull requests when you are signed in to GitHub, and 25 otherwise. The others are rated by their title, and the app says so.
 - One shared access token is the only sign-in.
+- The web pages on port 3000 answer any host name. They hold no data. The API on port 8000, which has the data, refuses other names and other websites. Both answer only on this computer.
 - The security checks look for wording and credential patterns. They are not a vulnerability scan, and nothing here is a security certification.
 
 ## The Agensi skill
