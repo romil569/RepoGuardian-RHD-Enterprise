@@ -6,6 +6,7 @@ each other and nothing depends on somebody having opened each issue first.
 
 from __future__ import annotations
 
+import heapq
 from collections import defaultdict
 from dataclasses import dataclass
 from weakref import WeakKeyDictionary
@@ -23,11 +24,12 @@ from app.services.issue_analysis import (
     analyze_priority,
     analyze_security,
     common_terms,
+    comparable,
     concept_vector,
-    distinctive_terms,
     duplicate_result,
+    explain_duplicate,
     release_regression,
-    score_duplicate,
+    similarity,
     without_common,
 )
 
@@ -100,19 +102,27 @@ def _compute(db: Session, repository_id: int) -> dict[int, IssueTriage]:
     common = common_terms(vectors.values())
     vectors = {key: without_common(vector, common) for key, vector in vectors.items()}
     classes = {issue.id: classify_issue(issue) for issue in issues}
-    by_id = {issue.id: issue for issue in issues}
+    ready = {issue.id: comparable(issue, vectors[issue.id], str(classes[issue.id]["category"]), common) for issue in issues}
     # Only issues sharing a distinctive term can be duplicates, which avoids comparing every pair.
     postings: dict[str, list[int]] = defaultdict(list)
     for issue in issues:
-        for term in distinctive_terms(vectors[issue.id], common):
+        for term in ready[issue.id].terms:
             postings[term].append(issue.id)
     result: dict[int, IssueTriage] = {}
+    # A comparison gives the same score in both directions, so each pair is compared once.
+    scores: dict[int, list[tuple[float, int, int, tuple[float, float, float]]]] = defaultdict(list)
     for issue in issues:
-        neighbours = {other for term in distinctive_terms(vectors[issue.id], common) for other in postings[term]} - {issue.id}
+        left = ready[issue.id]
+        for other in {other for term in left.terms for other in postings[term] if other > issue.id}:
+            right = ready[other]
+            found = similarity(left, right, common)
+            rank = -round(found[0], 4)
+            scores[issue.id].append((rank, right.issue.github_issue_number, other, found))
+            scores[other].append((rank, issue.github_issue_number, issue.id, found))
+    for issue in issues:
         category = str(classes[issue.id]["category"])
-        duplicates = duplicate_result(
-            [score_duplicate(issue, by_id[other], vectors[issue.id], vectors[other], category, str(classes[other]["category"]), common) for other in neighbours], limit=5
-        )
+        best = heapq.nsmallest(5, scores[issue.id])
+        duplicates = duplicate_result([explain_duplicate(ready[issue.id], ready[other], found, common) for _, _, other, found in best], limit=5)
         completeness = analyze_completeness(issue, category)
         security = analyze_security(issue)
         release = release_regression(issue, releases)

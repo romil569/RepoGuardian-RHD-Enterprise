@@ -10,6 +10,7 @@ import math
 import re
 from collections import Counter
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 
@@ -179,53 +180,79 @@ def _title_concepts(title: str) -> frozenset[str]:
     return frozenset(SYNONYMS.get(token, token) for token in tokenize(title) if not re.fullmatch(r"v?[\d.]+\S*", token))
 
 
-def score_duplicate(left: Issue, right: Issue, left_vector: dict[str, float], right_vector: dict[str, float], left_category: str, right_category: str, common: frozenset[str] = GENERIC) -> dict[str, object]:
-    semantic = cosine(left_vector, right_vector)
-    left_title, right_title = title_concepts(left), title_concepts(right)
-    title = len(left_title & right_title) / len(left_title | right_title) if left_title | right_title else 0.0
-    shared = distinctive_terms(left_vector, common) & distinctive_terms(right_vector, common)
-    shared_title = {term for term in left_title & right_title if term not in common}
-    same_category = left_category == right_category
+@dataclass(frozen=True)
+class Comparable:
+    """What a comparison needs of one issue, worked out once instead of once for each pair."""
+
+    issue: Issue
+    category: str
+    vector: dict[str, float]
+    length: float
+    terms: frozenset[str]
+    title: frozenset[str]
+    symptoms: frozenset[str]
+
+
+def comparable(issue: Issue, vector: dict[str, float], category: str, common: frozenset[str] = GENERIC) -> Comparable:
+    return Comparable(issue, category, vector, math.sqrt(sum(value * value for value in vector.values())), frozenset(distinctive_terms(vector, common)), title_concepts(issue), symptoms(issue))
+
+
+def similarity(left: Comparable, right: Comparable, common: frozenset[str] = GENERIC) -> tuple[float, float, float]:
+    """The duplicate score, and the wording and title overlap behind it. The same in both directions."""
+    first, second = (left.vector, right.vector) if len(left.vector) <= len(right.vector) else (right.vector, left.vector)
+    dot = sum([first[term] * second[term] for term in first.keys() & second.keys()])
+    semantic = dot / (left.length * right.length) if dot else 0.0
+    in_titles = left.title & right.title
+    both = len(left.title) + len(right.title) - len(in_titles)
+    title = len(in_titles) / both if both else 0.0
+    shared, shared_title = left.terms & right.terms, in_titles - common
+    same_category = left.category == right.category
     score = 0.6 * semantic + 0.3 * title + (0.1 if same_category else -0.05) + min(len(shared), 5) * 0.02
     if shared_title and same_category:
         score += 0.08
     if not shared:
         score = min(score, 0.25)
-    left_symptoms, right_symptoms = symptoms(left), symptoms(right)
-    same_symptom = bool(left_symptoms & right_symptoms)
+    same_symptom = bool(left.symptoms & right.symptoms)
     if same_symptom and shared_title and same_category:
         score += 0.1
-    if left_symptoms and right_symptoms and not same_symptom:
+    different_symptoms = bool(left.symptoms and right.symptoms and not same_symptom)
+    # One word in common between the titles needs a clearly similar description behind it.
+    # Same vocabulary but different subject lines is usually "same area", not "same bug".
+    if different_symptoms or not shared_title or (len(shared_title) == 1 and semantic < 0.5):
         score = min(score, settings.duplicate_possible_threshold - 0.01)
-    if len(shared_title) == 1 and semantic < 0.5:
-        # One word in common between the titles needs a clearly similar description behind it.
-        score = min(score, settings.duplicate_possible_threshold - 0.01)
-    if not shared_title:
-        # Same vocabulary but different subject lines is usually "same area", not "same bug".
-        score = min(score, settings.duplicate_possible_threshold - 0.01)
-    score = max(0.0, min(score, 1.0))
+    return max(0.0, min(score, 1.0)), semantic, title
+
+
+def explain_duplicate(left: Comparable, right: Comparable, found: tuple[float, float, float], common: frozenset[str] = GENERIC) -> dict[str, object]:
+    score, semantic, title = found
+    shared, shared_title = left.terms & right.terms, (left.title & right.title) - common
     why = []
     if shared_title:
         why.append("titles share: " + ", ".join(sorted(shared_title)[:4]))
     if shared - shared_title:
         why.append("both mention: " + ", ".join(sorted(shared - shared_title)[:4]))
-    if same_symptom:
+    if left.symptoms & right.symptoms:
         why.append("same symptom")
-    if same_category:
-        why.append(f"same category ({left_category.lower().replace('_', ' ')})")
+    if left.category == right.category:
+        why.append(f"same category ({left.category.lower().replace('_', ' ')})")
     return {
-        "candidate_issue_id": right.id,
-        "github_issue_number": right.github_issue_number,
-        "title": right.title,
-        "url": right.html_url,
-        "state": right.state,
+        "candidate_issue_id": right.issue.id,
+        "github_issue_number": right.issue.github_issue_number,
+        "title": right.issue.title,
+        "url": right.issue.html_url,
+        "state": right.issue.state,
         "semantic_similarity": round(semantic, 4),
         "keyword_overlap": round(title, 4),
-        "category_match": same_category,
+        "category_match": left.category == right.category,
         "final_duplicate_score": round(score, 4),
         "duplicate_state": duplicate_state(score),
         "why_similar": "; ".join(why) if shared else "Only weak, generic wording in common.",
     }
+
+
+def score_duplicate(left: Issue, right: Issue, left_vector: dict[str, float], right_vector: dict[str, float], left_category: str, right_category: str, common: frozenset[str] = GENERIC) -> dict[str, object]:
+    one, two = comparable(left, left_vector, left_category, common), comparable(right, right_vector, right_category, common)
+    return explain_duplicate(one, two, similarity(one, two, common), common)
 
 
 def duplicate_result(candidates: list[dict[str, object]], limit: int) -> dict[str, object]:

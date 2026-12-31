@@ -18,14 +18,15 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.models import DeploymentJob, IndexedDocument, Repository
-from app.github.client import GitHubNetworkError, GitHubServiceError
+from app.github.ahead import ReadAhead, read_ahead
+from app.github.client import GitHubNetworkError, GitHubRestService, GitHubServiceError
 from app.services.advanced_intelligence import repository_health
 from app.services.architecture_inference import generate_architecture_artifacts
 from app.services.audit import log_audit_event
 from app.services.github_sync import RepositorySync, SyncInProgressError, connect_repository, repository_sync_lock
 from app.services.hdr_handoff import after_analysis
 from app.services.report import save_report
-from app.services.source_analysis import analyze_repository_source
+from app.services.source_analysis import analyze_repository_source, read_before
 from app.services.triage import open_triage
 
 logger = logging.getLogger(__name__)
@@ -33,21 +34,35 @@ ANALYSIS_JOB = "v5_repository_analysis"
 ACTIVE = ("QUEUED", "RUNNING")
 
 
+# Reads that are already on their way, by repository. Only in this process: another one simply asks GitHub itself.
+_ahead: dict[int, ReadAhead] = {}
+
+
+def _stop_reading(repository_id: int | None) -> None:
+    if repository_id is not None and (ahead := _ahead.pop(repository_id, None)):
+        ahead.close()
+
+
 def _connect(db: Session, repo: Repository, payload: dict[str, Any]) -> dict[str, Any]:
+    if not settings.is_serverless:
+        _stop_reading(repo.id)
+        github = RepositorySync(db, repo.id).github
+        if isinstance(github, GitHubRestService):
+            _ahead[repo.id] = read_ahead(github, repo.full_name, repo.default_branch, dict((repo.sync_state or {}).get("cursors") or {}), read_before(repo))
     return {"repository": repo.full_name, "default_branch": repo.default_branch}
 
 
 def _sync(step: str) -> Callable[[Session, Repository, dict[str, Any]], dict[str, Any]]:
     def run(db: Session, repo: Repository, payload: dict[str, Any]) -> dict[str, Any]:
         with repository_sync_lock(repo.id):
-            return getattr(RepositorySync(db, repo.id), step)()
+            return getattr(RepositorySync(db, repo.id, _ahead.get(repo.id)), step)()
 
     return run
 
 
 def _read_source(db: Session, repo: Repository, payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        return {"status": "COMPLETED", **analyze_repository_source(db, repo.id)}
+        return {"status": "COMPLETED", **analyze_repository_source(db, repo.id, _ahead.get(repo.id))}
     except GitHubNetworkError:
         raise
     except GitHubServiceError as exc:
@@ -187,6 +202,7 @@ def advance_rhd_job(db: Session, job_id: str) -> dict[str, Any]:
         job.status = "FAILED" if permanent or job.attempts >= job.max_attempts else "QUEUED"
     job.lease_until = None
     if job.status in {"COMPLETED", "FAILED"}:
+        _stop_reading(job.repository_id)
         job.completed_at = datetime.now(UTC)
         name = str((job.payload or {}).get("repository") or "repository")
         summary = f"Completed analysis of {name}." if job.status == "COMPLETED" else f"Analysis of {name} failed: {job.error}"

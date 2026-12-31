@@ -41,7 +41,7 @@ On Linux or macOS:
 cd backend && python -m venv .venv && .venv/bin/pip install -r requirements.txt && cp .env.example .env
 .venv/bin/python -m uvicorn app.main:app --port 8000
 # in a second terminal
-cd frontend && npm ci && npm run dev
+cd frontend && npm ci && npm run build && npm start
 ```
 
 ## Fix findings with HDR (optional)

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db.models import Comment, Commit, Issue, PullRequest, Release, Repository
 from app.db.visibility import INCLUDE_PRIVATE
+from app.github.ahead import each
 from app.github.client import GitHubEmptyRepositoryError, GitHubFeatureDisabledError, GitHubNotFoundError, GitHubRestService, GitHubServiceError, PrivateRepositoryNotAllowedError, github_service, validate_full_name
 from app.services.indexing import index_repository
 from app.services.security_intelligence import without_secrets
@@ -273,17 +274,25 @@ class RepositorySync:
             return 0
         stale = [pr for pr in rows if pr.files is None or (pr.state == "OPEN" and _newer(pr.updated_at, pr.files_synced_at))]
         stale.sort(key=lambda pr: (pr.state == "OPEN", pr.merged_at is not None, _sortable(pr.updated_at)), reverse=True)
-        read = 0
         signed_in = getattr(self.github, "signed_in", False)
-        for pr in stale[: self.limits["pr_files_signed_in" if signed_in else "pr_files"]]:
+        chosen = stale[: self.limits["pr_files_signed_in" if signed_in else "pr_files"]]
+
+        full_name = self.repo.full_name  # read here: the threads below must not touch the database
+
+        def files(number: int) -> list[dict[str, Any]] | None:
             try:
-                pr.files = reader(self.repo.full_name, pr.github_pr_number)
+                return reader(full_name, number)
             except GitHubNotFoundError:
-                continue
-            pr.files_synced_at = self.started
-            read += 1
-            if read % 20 == 0:
-                self.db.commit()
+                return None
+
+        read = 0
+        for start in range(0, len(chosen), 24):  # saved in steps, so that an error keeps what was read before
+            part = chosen[start : start + 24]
+            for pr, found in zip(part, each(files, [pr.github_pr_number for pr in part]), strict=True):
+                if found is not None:
+                    pr.files, pr.files_synced_at = found, self.started
+                    read += 1
+            self.db.commit()
         return read
 
     def releases(self) -> dict[str, int]:

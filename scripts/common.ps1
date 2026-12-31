@@ -69,7 +69,28 @@ function Write-PortInUse($Name, $Port) {
   else { Write-Warning "Port $Port is used by another program. It was left alone, so $Name could not start. Close that program and start again." }
 }
 
-function Start-RepoGuardian([switch]$Setup) {
+function Test-WebBuild {
+  # True when the finished web app is newer than its source and talks to the right API.
+  $id = Join-Path $Frontend ".next\BUILD_ID"
+  $address = Join-Path $Frontend ".next\api-url.txt"
+  if (!(Test-Path $id) -or !(Test-Path $address) -or (Get-Content $address -Raw).Trim() -ne $env:NEXT_PUBLIC_API_URL) { return $false }
+  $built = (Get-Item $id).LastWriteTimeUtc
+  $sources = @("app", "components", "lib", "public" | ForEach-Object { Join-Path $Frontend $_ } | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Recurse -File })
+  $sources += @(Get-ChildItem $Frontend -File | Where-Object { $_.Name -ne "next-env.d.ts" -and $_.Name -notlike "*.tsbuildinfo" })
+  return !($sources | Where-Object { $_.LastWriteTimeUtc -gt $built } | Select-Object -First 1)
+}
+
+function Build-Web {
+  Write-Host "Preparing the web app. This is needed once after each change to it, and takes about a minute."
+  $log = Join-Path $LogDir "frontend-build.log"
+  $build = Start-Process -FilePath "npm.cmd" -ArgumentList "run", "build" -WorkingDirectory $Frontend -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+  $null = $build.Handle  # without this, Windows PowerShell 5.1 forgets the exit code
+  $build.WaitForExit()
+  if ($build.ExitCode -ne 0) { throw "Preparing the web app failed. See $log and $log.err." }
+  Set-Content -Path (Join-Path $Frontend ".next\api-url.txt") -Value $env:NEXT_PUBLIC_API_URL -Encoding ASCII
+}
+
+function Start-RepoGuardian([switch]$Setup, [switch]$Dev) {
   New-Item -ItemType Directory -Force $LogDir | Out-Null
   # -Setup always completes the packages, so it also repairs an interrupted setup and updates an old one.
   $running = @(8000, 3000 | ForEach-Object { Get-PortOwner $_ } | Where-Object { Test-FromThisFolder $_ }).Count
@@ -91,16 +112,20 @@ function Start-RepoGuardian([switch]$Setup) {
     Write-Host "Created backend\.env with safe defaults. GitHub writes are off."
   }
 
+  if (!$env:NEXT_PUBLIC_API_URL) { $env:NEXT_PUBLIC_API_URL = $ApiUrl }
+  $webFree = !(Get-PortOwner 3000).Count
+  if ($webFree -and !$Dev -and !(Test-WebBuild)) { Build-Web }
+
   if ((Get-PortOwner 8000).Count) {
     Write-PortInUse "The API" 8000
   } else {
     Start-Process -FilePath $VenvPython -ArgumentList "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000" -WorkingDirectory $Backend -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogDir "backend.out.log") -RedirectStandardError (Join-Path $LogDir "backend.err.log")
   }
-  if ((Get-PortOwner 3000).Count) {
+  if (!$webFree) {
     Write-PortInUse "The web app" 3000
   } else {
-    if (!$env:NEXT_PUBLIC_API_URL) { $env:NEXT_PUBLIC_API_URL = $ApiUrl }
-    Start-Process -FilePath "npm.cmd" -ArgumentList "run", "dev", "--", "--hostname", "127.0.0.1" -WorkingDirectory $Frontend -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogDir "frontend.out.log") -RedirectStandardError (Join-Path $LogDir "frontend.err.log")
+    # The finished app opens pages at once. -Dev is slower and only for changing the code of the web app.
+    Start-Process -FilePath "npm.cmd" -ArgumentList "run", $(if ($Dev) { "dev" } else { "start" }), "--", "--hostname", "127.0.0.1" -WorkingDirectory $Frontend -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogDir "frontend.out.log") -RedirectStandardError (Join-Path $LogDir "frontend.err.log")
   }
   $api = Wait-Url "API" "$ApiUrl/health" 60
   $web = Wait-Url "Web app" $WebUrl 90

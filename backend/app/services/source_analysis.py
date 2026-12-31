@@ -16,7 +16,7 @@ import tarfile
 import tomllib
 from collections import Counter, defaultdict
 from collections.abc import Iterable
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from sqlalchemy import delete
@@ -140,17 +140,33 @@ def read_sources(github: GitHubRestService, full_name: str, ref: str, selected: 
     return texts
 
 
+# Changes with the rules themselves, so that a new version of RepoGuardian reads the code again.
+RULES = hashlib.sha256(b"".join((Path(__file__).parent / name).read_bytes() for name in ("source_analysis.py", "code_intelligence.py"))).hexdigest()[:16]
+
+
+def read_before(repo: Repository) -> str | None:
+    """The commit whose files are already indexed with the present rules."""
+    profile = repo.profile or {}
+    return profile.get("head_sha") if (profile.get("source") or {}).get("rules") == RULES else None
+
+
 def analyze_repository_source(db: Session, repository_id: int, github: GitHubRestService | None = None) -> dict[str, Any]:
     repo = db.get(Repository, repository_id)
     if not repo:
         raise ValueError("Repository not found")
     github = github or github_service()
+    # The head commit pins every source link, so cited lines keep matching what was read.
+    try:
+        heads = github.get_commits(repo.full_name, repo.default_branch, limit=1)
+    except GitHubEmptyRepositoryError:
+        heads = []
+    if heads and heads[0]["sha"] == read_before(repo):
+        return {**repo.profile["source"]["result"], "unchanged": True}
     try:
         tree = github.get_tree(repo.full_name, repo.default_branch)
     except GitHubEmptyRepositoryError:
         tree = {"entries": [], "truncated": False, "sha": None}
-    # The head commit pins every source link, so cited lines keep matching what was read.
-    heads = github.get_commits(repo.full_name, repo.default_branch, limit=1) if tree["entries"] else []
+    heads = heads if tree["entries"] else []
     ref = heads[0]["sha"] if heads else repo.default_branch
     blobs = [entry for entry in tree["entries"] if entry.get("type") == "blob"]
     candidates = sorted((str(entry["path"]) for entry in blobs if _wanted(entry)), key=_rank)
@@ -158,9 +174,7 @@ def analyze_repository_source(db: Session, repository_id: int, github: GitHubRes
     profile = build_profile(blobs, texts, repo.name)
     profile |= {"head_sha": ref if heads else None, "tree_truncated_by_github": tree["truncated"], "files_eligible": len(candidates), "files_read": len(texts), "limited": len(texts) < len(candidates)}
     symbols = _index_sources(db, repo, ref, texts)
-    repo.profile = profile
-    db.commit()
-    return {
+    result = {
         "tree_files_seen": len(blobs),
         "files_analyzed": len(texts),
         "symbols_indexed": symbols,
@@ -169,6 +183,10 @@ def analyze_repository_source(db: Session, repository_id: int, github: GitHubRes
         "default_branch": repo.default_branch,
         "head_sha": profile["head_sha"],
     }
+    whole = bool(texts) or not candidates  # a failed download is not remembered as read
+    repo.profile = profile | ({"source": {"rules": RULES, "result": result}} if whole else {})
+    db.commit()
+    return result
 
 
 def _index_sources(db: Session, repo: Repository, ref: str, texts: dict[str, str]) -> int:
