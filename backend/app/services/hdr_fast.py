@@ -15,16 +15,16 @@ from pathlib import Path
 from posixpath import relpath
 from typing import Any
 
-from app.services.hdr_engine import CATEGORIES, FIX, SYSTEM, Engine, EngineError, Lost, Model, OllamaModel, Stopped, fence, module_of, one_line, schema
+from app.services.hdr_engine import CATEGORIES, FIX, SYSTEM, Engine, EngineError, Lost, Model, OllamaModel, Stopped, module_of, one_line, schema
 from app.services.hdr_tools import ToolError, Workspace, is_doc, is_test
 
 PLAN_CODE, FIX_CODE = 6000, 9000  # characters of code in one question
-SLIPS = 2  # edits that do not fit the file, for each finding, before they count as a failed try
+SLIPS = 2  # unusable answers for each finding, such as an edit that does not fit the file, before they count as a failed try
 CODE = re.compile(r"\.(?:py|[cm]?[jt]sx?|go|rs|java|rb|md|rst)$")
-SORT = schema(cause="string", category={"type": "string", "enum": [name for name in CATEGORIES if name != "DUPLICATE"]}, file="string", line="integer", change="string")
+SORT = schema(example="string", cause="string", category={"type": "string", "enum": [name for name in CATEGORIES if name != "DUPLICATE"]}, file="string", line="integer", change="string")
 EDITS = FIX["properties"]["edits"]
-BOTH = schema(cause="string", test_code="string", edits=EDITS, commit_message="string", risk="string")
-REVIEW = schema(why="string", problem={"type": "string", "enum": ["none", "test", "fix"]})
+BOTH = schema(example="string", cause="string", test_code="string", edits=EDITS, commit_message="string", risk="string")
+REVIEW = schema(asked="string", why="string", problem={"type": "string", "enum": ["none", "test", "fix"]})
 # How a test fails when the test itself is wrong. A report that names the same error is about the code.
 BROKEN_TEST = {
     "ImportError": r"\b(?:ImportError|ModuleNotFoundError)\b", "NameError": r"\bNameError\b", "fixture": r"fixture '[^']+' not found",
@@ -162,7 +162,8 @@ FIXABLE: the cause is in the code or documentation above, and a small change fix
 NEEDS_INFO: the cause is not above, or the report only says that something fails, without an input, an error or an expected result.
 NEEDS_DECISION: a new feature, or it is unclear what the right behaviour is.
 NOT_IN_CODE: the code above already behaves correctly.
-cause: one short sentence. file and line: where the cause is. change: the smallest fix, one short sentence."""}], SORT)
+example: the example from the finding, as "input, wrong result now, right result". Empty if it gives none.
+cause: one short sentence that explains exactly that wrong result. Read the docstrings: they say what the code should do. file and line: where the cause is. change: the smallest fix, one short sentence."""}], SORT)
         row = {"category": found["category"] if found["category"] in CATEGORIES else "NEEDS_INFO", "reason": str(found["cause"]).strip()[:500], "change": str(found["change"])[:500]}
         if len(row["reason"]) < 10:
             row["reason"] = "The model gave no clear reason."
@@ -184,50 +185,56 @@ cause: one short sentence. file and line: where the cause is. change: the smalle
         failing = self._import_test(item, entry)
         if failing and (answer := self._import_by_rule(entry)):
             if done := self._prove(name, answer, 1)[0]:
-                return done
+                return self._waiting(name, answer, done)
             self.space.undo()
         start = [*self._start(), {"role": "user", "content": f"{self._brief(item, entry)}\n\n{self._example_test(entry['file'])[:1800]}"}]
         rules = """- edits: each has path, old and new. old is copied exactly from the file, whole lines, without line numbers. It must match one place only. new replaces it. Change as little as possible, and never tests or configuration.
 - cause, commit_message and risk: one short line each. risk: what could still go wrong."""
         both = f"""Fix this bug, and prove it with a new test.
-- test_code: one whole pytest file with one or two short test functions. It must FAIL with the code as it is now and pass after your edits. Assert the behaviour that the finding asks for, and work out the expected value by hand. Import and call the real code. No mocks, no network.
+- example: the example from the finding, as "input, wrong result now, right result". Copy its numbers.
+- test_code: one whole pytest file with one or two short test functions. It must FAIL with the code as it is now and pass after your edits. Use exactly the example, with data in the form that the code and its docstrings use, and assert the right result. Import and call the real code. No mocks, no network.
 {rules}"""
         history: list[dict[str, str]] = []
-        failed, slips, last = 0, 0, ""
+        failed, slips, last, tried = 0, 0, "", set()
         while failed < self.tries:
             self.emit("fixing", {"id": name, "attempt": failed + 1})
             fixed_test = f"This test fails now, and must pass:\n{self.space.text(next(iter(self.space.before)))}\n{failing[-1200:]}\n\nFix the cause.\n{rules}" if failing else ""
             answer = self.ask([*start[:-1], {"role": "user", "content": f"{start[-1]['content']}\n\n{fixed_test or both}"}, *history], FIX if failing else BOTH)
-            problem, counts = "", True
+            problem, usable = "", True
             if not failing:
-                failing, problem = self._shows_the_bug(item, name, path, answer)
+                failing, problem = self._shows_the_bug(item, entry, path, answer)
+                usable = not problem
             if not problem:
                 try:
                     self._apply(answer, docs=False)
-                    problem = self._look_again(item, failing or "")
-                    if problem:
+                    if self.space.diff() in tried:
+                        raise ToolError("This is the same change as before, and it did not work. The cause is somewhere else.")
+                    tried.add(self.space.diff())
+                    done, problem = self._prove(name, answer, failed + 1)
+                    if done:
+                        problem = self._look_again(item, failing or "")
+                    if done and problem:
                         self.emit("rejected", {"id": name, "diff": self.space.diff(), "cause": str(answer["cause"])[:1500], "why": problem.partition(": ")[2]})
                     if problem.startswith("test"):
                         self.space.undo()
                         self.space.undo(tests=True)
-                        failing = None
-                    if not problem:
-                        done, problem = self._prove(name, answer, failed + 1)
-                        if done:
-                            return done
+                        failing, tried = None, set()
+                    if done and not problem:
+                        return self._waiting(name, answer, done)
                 except ToolError as exc:
-                    slips += 1
-                    counts, problem = slips > SLIPS, f"The edit was not made. {exc}"
+                    usable, problem = False, f"The edit was not made. {exc}"
             self.space.undo()
-            failed, last = failed + counts, problem
+            slips += not usable
+            failed, last = failed + (usable or slips > SLIPS), problem
             history = [{"role": "assistant", "content": json.dumps(answer)}, {"role": "user", "content": f"That did not work, and it was taken back:\n{problem[-1800:]}\n\n{'The test is fine. Give new edits against the original file.' if failing else 'Answer again with a corrected test and corrected edits.'}"}]
         raise EngineError(f"Fast tried {self.tries} times without a proven fix. {last[-500:]}")
 
-    def _shows_the_bug(self, item: dict[str, Any], name: str, path: str, answer: dict[str, Any]) -> tuple[str | None, str]:
+    def _shows_the_bug(self, item: dict[str, Any], entry: dict[str, Any], path: str, answer: dict[str, Any]) -> tuple[str | None, str]:
         """The output of the failing test, or what is wrong with it. Rules decide, because the reason is in the output."""
+        name = entry["id"]
         try:
             self.space.undo(tests=True)
-            self.space.add_test(path, fence(answer["test_code"]))
+            self._add_test(path, item, entry, answer["test_code"])
         except ToolError as exc:
             return None, f"The test was not usable. {exc}"
         self.emit("test", {"id": name, "test": path, "code": self.space.text(path)})
@@ -257,6 +264,7 @@ And this new test, which failed before the change:
 {failing[-600:]}
 
 Check the change strictly.
+asked: the right result that the finding asks for, in its own words.
 problem is test when the test expects something that the finding does not say, for example a value that the finding never mentions and that does not follow from it.
 problem is fix when the change removes or loosens a check, is wrong for other inputs, only satisfies this one test, removes something that is still needed, or fixes another problem.
 Otherwise problem is none. why: one short sentence."""}], REVIEW)
@@ -266,13 +274,13 @@ Otherwise problem is none. why: one short sentence."""}], REVIEW)
             return "fix: the change could not be checked."
         return "" if seen["problem"] == "none" else f"{seen['problem']}: {str(seen['why'])[:400]}"
 
-    def _prove(self, name: str, answer: dict[str, Any], attempt: int) -> tuple[dict[str, Any] | None, str]:
+    def _prove(self, name: str, answer: dict[str, Any], attempt: int) -> tuple[str, str]:
         self.emit("changed", {"id": name, "attempt": attempt, "diff": self.space.diff(), "cause": str(answer["cause"])[:1500]})
         ok, out = self.step("finish", name, "--message", one_line(answer["commit_message"], {"id": name}))
         if ok:
-            return self._waiting(name, answer, out), ""
+            return out, ""
         self.emit("failed", {"id": name, "attempt": attempt, "output": out})
-        return None, out
+        return "", out
 
     # changes that need no model
 

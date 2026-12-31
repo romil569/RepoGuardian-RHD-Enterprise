@@ -80,15 +80,15 @@ class ScriptedModel:
         if schema is LOOK:
             return {"thought": "ready", "action": "done", "value": ""}
         if schema is SORT or schema is hdr_fast.SORT:
-            return PLAN.get(kind) and {**PLAN[kind], "duplicate_of": ""} or {"category": "NEEDS_INFO", "cause": "The report does not say how to repeat the problem.", "file": "", "line": 0, "proof": "", "change": "", "duplicate_of": ""}
+            return PLAN.get(kind) and {**PLAN[kind], "duplicate_of": "", "example": ""} or {"category": "NEEDS_INFO", "cause": "The report does not say how to repeat the problem.", "file": "", "line": 0, "proof": "", "change": "", "duplicate_of": "", "example": ""}
         if schema is TEST:
             return {"thought": "", "test_code": TESTS[kind]}
         if schema is hdr_fast.REVIEW:
-            return {"why": "It fixes the reported bug.", "problem": "none"}
+            return {"asked": "", "why": "It fixes the reported bug.", "problem": "none"}
         if schema is JUDGE:
             return {"why": "It checks the reported bug.", "right_reason": True}
         assert schema is FIX or schema is hdr_fast.BOTH
-        test = {"test_code": TESTS[kind]} if schema is hdr_fast.BOTH else {}
+        test = {"example": "", "test_code": TESTS[kind]} if schema is hdr_fast.BOTH else {}
         path, old, new, title, risk = EDITS[kind]
         if self.mode == "fails" and kind == "marker":
             new = WRONG[self.tries % 3]

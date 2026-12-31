@@ -9,7 +9,7 @@ import pytest
 from app.services import hdr_fast
 from app.services.hdr_engine import FIX
 from app.services.hdr_fast import FastEngine, related
-from app.services.hdr_tools import HDR, Workspace, loosened
+from app.services.hdr_tools import HDR, Workspace, loosened, weak_test
 from test_hdr_engine import GOOD_EDIT, GOOD_TEST, box, git, untouched  # noqa: F401
 
 
@@ -26,12 +26,12 @@ class Quick:
         alive()
         self.asked.append(schema)
         if schema is hdr_fast.SORT:
-            return {"cause": "It divides by three.", "category": "FIXABLE", "file": "src/calc.py", "line": 2, "change": "divide by two"}
+            return {"example": "", "cause": "It divides by three.", "category": "FIXABLE", "file": "src/calc.py", "line": 2, "change": "divide by two"}
         if schema is hdr_fast.REVIEW:
-            return {"why": "wrong for other inputs", "problem": self.take(self.reviews)}
+            return {"asked": "", "why": "wrong for other inputs", "problem": self.take(self.reviews)}
         assert schema in (FIX, hdr_fast.BOTH)
         answer = {"cause": "It divided by three.", "edits": [self.take(self.edits)], "commit_message": "Fix half", "risk": "None known."}
-        return answer | ({"test_code": self.take(self.tests)} if schema is hdr_fast.BOTH else {})
+        return answer | ({"example": "", "test_code": self.take(self.tests)} if schema is hdr_fast.BOTH else {})
 
 
 def start(box, model, change=None) -> FastEngine:  # noqa: F811
@@ -189,3 +189,41 @@ def test_a_check_that_goes_away_never_reaches_the_person(box) -> None:  # noqa: 
 
 def untouched_tree(clone) -> bool:
     return not git(clone, "status", "--porcelain")
+
+
+WEIGHT = "I ordered 3 parcels of 500 grams. The app says 620 grams. With the box it should be 1620."
+
+
+@pytest.mark.parametrize(("source", "said", "why"), [
+    ("def test_a():\n    assert total([500]) == 1860\n", WEIGHT, "1620"),
+    ("def test_a():\n    assert total([500]) == 1620\n", WEIGHT, None),
+    ("def test_a():\n    assert text() == '1620 grams'\n", WEIGHT, None),
+    ("assert total([500]) == 1620\n", WEIGHT, "test_"),
+    ("def test_a():\n    # nothing yet\n    pass\n", "It fails", "test_"),
+    ("import pytest\n\ndef test_a():\n    with pytest.raises(ValueError):\n        day()\n", "Wrong day", "ValueError"),
+    ("import pytest\n\ndef test_a():\n    with pytest.raises(ValueError):\n        day()\n", "It should raise ValueError", None),
+    ("def test_a():\n    assert day() == 5\n", "Since version 2.0 the day is wrong. It should work as before.", None),
+    ("def test_a():\n    assert place() == (1, 2)\n", "Expected the marker on the city, but it is about 300 km to the south.", None),
+    ("def test_a():\n    assert pages(60) == 2\n", "I expected 3 pages.", "3"),
+])
+def test_a_test_that_misses_the_report_is_refused(source, said, why) -> None:
+    found = weak_test(source, said, "def total(rows): ...")
+    assert found is None if why is None else why in found
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ("2:     return value / 3", "2:     return value / 2"),
+    ("    def half(value):\n        return value / 3", "    def half(value):\n        return value / 2"),
+])
+def test_small_slips_in_an_edit_are_put_right(box, old, new) -> None:  # noqa: F811
+    space = Workspace(box[0])
+    space.edit("src/calc.py", old, new)
+    assert space.text("src/calc.py") == "def half(value):\n    return value / 2\n"
+
+
+def test_the_same_edit_is_not_tried_twice(box) -> None:  # noqa: F811
+    model = Quick(edits=[{"path": "src/calc.py", "old": "    return value / 3", "new": "    return value"}])
+    engine = start(box, model)
+    seen: list[str] = []
+    engine.emit = lambda kind, data: seen.append(kind)
+    assert fix(engine)["status"] == "STOPPED" and seen.count("changed") == 1

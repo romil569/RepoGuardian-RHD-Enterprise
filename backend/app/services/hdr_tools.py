@@ -81,6 +81,28 @@ def undefined(source: str) -> set[str]:
     return {item.get_name() for table in tables for item in table.get_symbols() if item.is_referenced() and (table is top or item.is_global()) and item.get_name() not in known}
 
 
+def weak_test(source: str, said: str, code: str) -> str | None:
+    """Why a new test cannot show the reported bug, as far as rules can tell. `said` is the finding, `code` is what it is about."""
+    tree = ast.parse(source)
+    tests = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith("test")]
+    checks = [part for node in tests for part in ast.walk(node) if isinstance(part, ast.Assert) or (isinstance(part, ast.Attribute) and part.attr == "raises")]
+    if not checks:
+        return "It needs a function whose name starts with test_, with an assert inside."
+    invented = {name for name in re.findall(r"\braises\(\s*(\w+)", source) if name not in said and name not in code}
+    if invented:
+        return f"It expects {', '.join(sorted(invented))}, but the finding and the code never mention that error."
+    # A finding often gives the right result: "it should be 1620". Then the test has to use that example.
+    wanted: set[str] = set()
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n+", said):
+        for part in re.findall(r"\b(?:should|must|expect(?:ed|s)?|correct(?:ly)?)\b(.*)", sentence, re.I):
+            part = re.split(r"\b(?:but|instead|not|rather|when|if|because|since|after|before)\b|,\s", part, maxsplit=1)[0]  # what follows is the wrong result or a condition
+            wanted |= set(re.findall(r"(?<![\w.#-])\d+(?:\.\d+)?(?![\w-]|\.\d)", part))
+    have = {str(node.value) for node in ast.walk(tree) if isinstance(node, ast.Constant)}
+    if wanted and not any(number in value or (value.replace(".", "", 1).isdigit() and float(value) == float(number)) for number in wanted for value in have):
+        return f"The finding names the right result: {', '.join(sorted(wanted))}. Use the finding's own example, with that result."
+    return None
+
+
 def loosened(before: str, after: str) -> str | None:
     """A check that a change takes away. Every test can still pass then, so tests alone do not show it."""
     def functions(source: str) -> dict[str, ast.AST]:
@@ -122,6 +144,12 @@ def loosened(before: str, after: str) -> str | None:
         if yes_no(old) and count(new, conditions) < count(old, conditions) and count(new, ast.If) <= count(old, ast.If):
             return f"{name}() decides with fewer conditions than before"
     return None
+
+
+def without_numbers(text: str) -> str:
+    """Small models sometimes copy the line numbers that were only shown to them."""
+    rows = text.split("\n")
+    return "\n".join(re.sub(r"^\s*\d+: ?", "", row) for row in rows) if all(re.match(r"\s*\d+:(?: |$)", row) for row in rows if row.strip()) else text
 
 
 class Workspace:
@@ -223,7 +251,7 @@ class Workspace:
                 raise ToolError(f"{relative} exists. Give the exact text to replace in `old`.")
             return self.write(relative, new)
         text = self.text(relative).replace("\r\n", "\n")
-        old, new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
+        old, new = without_numbers(old.replace("\r\n", "\n")), without_numbers(new.replace("\r\n", "\n"))
         if text.count(old) != 1:
             # Small models lose the indentation of the first line. Accept it only when one place fits.
             rows, wanted = text.split("\n"), old.strip("\n").split("\n")
@@ -235,6 +263,9 @@ class Workspace:
             missing = lead(rows[at])[: max(0, len(lead(rows[at])) - len(lead(wanted[0])))]
             whole = all(lead(a) == missing + lead(b) for a, b in zip(rows[at : at + len(wanted)], wanted, strict=True) if b.strip())
             fresh = [(missing if whole or i == 0 else "") + row if row.strip() else row for i, row in enumerate(fresh)]
+            extra = len(lead(wanted[0])) - len(lead(rows[at]))
+            if extra > 0 and all(len(lead(a)) == len(lead(b)) - extra for a, b in zip(rows[at : at + len(wanted)], wanted, strict=True) if b.strip()):
+                fresh = [row[min(extra, len(lead(row))) :] for row in fresh]  # the whole block was moved to the right
             result = "\n".join([*rows[:at], *fresh, *rows[at + len(wanted) :]])
         else:
             result = text.replace(old, new)

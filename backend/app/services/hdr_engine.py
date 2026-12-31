@@ -21,7 +21,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
-from app.services.hdr_tools import HDR, SCRIPTS, ToolError, Workspace, is_doc, is_test
+from app.services.hdr_tools import HDR, SCRIPTS, ToolError, Workspace, is_doc, is_test, weak_test
 
 EXPLORE_STEPS, TEST_TRIES, FIX_REPLIES = 6, 3, 6
 FINDING_SECONDS = 20 * 60
@@ -410,6 +410,17 @@ cause: one or two sentences. file and line: where the cause is. proof: the wrong
         folder = next((str(Path(test).parent.as_posix()) for test in self.space.names if is_test(test) and Path(test).name.startswith("test_")), "tests")
         return f"{folder}/test_{re.sub(r'[^a-z0-9]+', '_', entry['id'].lower())}_{Path(entry['file']).stem}.py".removeprefix("./")
 
+    def _add_test(self, path: str, item: dict[str, Any], entry: dict[str, Any], code: object) -> None:
+        source = fence(code)
+        said = f"{item.get('title') or ''}\n{item.get('untrusted_text') or item.get('proof') or ''}"
+        try:
+            weak = weak_test(source, said, self.space.text(entry["file"]))
+        except (SyntaxError, ValueError) as exc:
+            raise ToolError(f"The test is not valid Python: {exc}") from None
+        if weak:
+            raise ToolError(weak)
+        self.space.add_test(path, source)
+
     def _import_test(self, item: dict[str, Any], entry: dict[str, Any]) -> str | None:
         """For a file that cannot be loaded, the proof is that Python can load it. No model is needed for that."""
         name, path = entry["id"], self._test_path(entry)
@@ -440,7 +451,7 @@ Write one new pytest file that shows this bug. It must FAIL with the code as it 
             answer = self.ask(messages, TEST)
             try:
                 self.space.undo(tests=True)
-                self.space.add_test(path, fence(answer["test_code"]))
+                self._add_test(path, item, entry, answer["test_code"])
                 self.emit("test", {"id": name, "test": path, "code": self.space.text(path)})
                 ok, out = self.step("reproduce", name, "--", "python", "-m", "pytest", path)
                 problem = ""
