@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ConnectForm, ReadOnlyNote } from "@/components/app/connect";
-import { LabelBadge } from "@/components/app/evidence-panel";
+import { CHECK, LabelBadge } from "@/components/app/evidence-panel";
 import { Loaded, Page, WithRepository } from "@/components/app/page";
 import { useApp } from "@/components/app/provider";
 import { WeeklyActivity } from "@/components/charts/weekly-activity";
@@ -105,7 +105,7 @@ function AskBox() {
 function Priorities({ review }: { review: Review }) {
   const plan = review.recommended_action_plan;
   return (
-    <Card title={<>Do this first <LabelBadge label="interpretation" /></>} action={<Link href="/issues" className="text-[13px] text-accent hover:underline">All issues</Link>}>
+    <Card title={<>Do this first <LabelBadge label="interpretation" /> <span className="text-[13px] font-normal text-high">{CHECK}</span></>} action={<Link href="/issues" className="text-[13px] text-accent hover:underline">All issues</Link>}>
       {plan.length === 0 && <p className="px-5 pb-5 pt-1 text-muted">Nothing in the synced issues and pull requests stands out as urgent.</p>}
       <ol className="divide-y">
         {plan.slice(0, 5).map((item) => {

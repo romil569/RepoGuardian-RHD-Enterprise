@@ -145,7 +145,7 @@ function Finding({ item }: { item: HdrFinding }) {
       <div className="flex flex-wrap items-center gap-2">
         {!planned && <Badge tone={tone}>{label}</Badge>}
         {item.category && <Badge tone="neutral">{DECISION[item.category] ?? words(item.category)}</Badge>}
-        {item.possible && <Badge tone="info">Possible</Badge>}
+        {item.possible && <Badge tone="info">Possible, check this yourself</Badge>}
         {item.priority && <span className="text-[13px] text-muted">{words(item.priority)} priority</span>}
         <span className="text-[13px] text-muted">{item.id}{item.source === "HDR" && ", found by HDR"}</span>
       </div>

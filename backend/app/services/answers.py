@@ -160,11 +160,9 @@ def _overview(db: Session, repo: Repository, question: str, out: AnswerBuilder) 
         out.fact("It is written in " + ", ".join(f"{item['name']} ({_percent(item['bytes'] / total)})" for item in languages[:4]) + ", by size of the program files that were counted.", repo_ref)
     if technologies := profile.get("technologies"):
         out.fact("Its manifests and config files show " + ", ".join(item["name"] for item in technologies[:10]) + ".", *[file_ref(repo, path) for path in dict.fromkeys(item["evidence"] for item in technologies[:10])][:3])
-    if entries := profile.get("entry_points"):
-        out.fact("Likely entry points by file name: " + ", ".join(entries[:4]) + ".", *[file_ref(repo, path) for path in entries[:4]])
     if modules := profile.get("modules"):
         out.interpret("Main directories with program files, with roles guessed from their names: " + ", ".join(f"{item['id']} ({item['role'].lower()}, {count(item['files'], 'file')})" for item in modules[:6]) + ".")
-        start = [path for path in [(profile.get("hygiene") or {}).get("readme"), *(entries or [])[:1], *[item["path"] for item in (profile.get("most_imported") or [])[:1]]] if path]
+        start = [path for path in [(profile.get("hygiene") or {}).get("readme"), *[item["path"] for item in (profile.get("most_imported") or [])[:1]]] if path]
         if start:
             out.actions.append("Start reading with " + ", then ".join(dict.fromkeys(start)) + ".")
     if not profile:

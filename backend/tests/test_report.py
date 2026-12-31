@@ -84,14 +84,24 @@ def test_a_change_to_tests_only_is_no_risk():
     assert reports._weak_risk(item)
 
 
-def test_two_reports_of_one_person_are_two_problems(sample):
+def test_only_reports_with_the_same_title_are_shown_as_duplicates(sample):
+    """Pairs that only sound alike were the statements that were wrong most often."""
     db, repo_id = sample
-    before = [row["text"] for row in statements(build_report(db, repo_id)) if row["id"].startswith("duplicates")]
-    assert any("#9, #10" in text for text in before)
-    for issue in db.query(Issue).filter(Issue.repository_id == repo_id, Issue.github_issue_number.in_([9, 10])):
-        issue.author, issue.last_synced_at = "one-person", datetime.now(UTC)
+    report = build_report(db, repo_id)
+    assert not any(row["id"].startswith("duplicates") for row in statements(report))
+    assert any(item["reason"] == "possible duplicates that only sound alike" and item["count"] for item in report["left_out"])
+    assert "similar reports exist" not in str(report) and "reading can start" not in str(report)
+    issues = {issue.github_issue_number: issue for issue in db.query(Issue).filter(Issue.repository_id == repo_id, Issue.github_issue_number.in_([9, 10]))}
+    issues[10].title, issues[10].last_synced_at = issues[9].title.upper() + "!", datetime.now(UTC)
     db.commit()
-    assert not any("#9, #10" in row["text"] for row in statements(build_report(db, repo_id)))
+    assert any("#9, #10" in row["text"] and row["label"] == "hypothesis" for row in statements(build_report(db, repo_id)))
+
+
+def test_possible_statements_are_apart_from_facts(sample):
+    db, repo_id = sample
+    for part in reports.to_markdown(build_report(db, repo_id)).split("\n## ")[1:]:
+        facts, _, possible = part.partition("### Possible. Check this yourself")
+        assert "**Interpretation:**" not in facts and "**Hypothesis:**" not in facts and "**Fact:**" not in possible
 
 
 @pytest.mark.parametrize(

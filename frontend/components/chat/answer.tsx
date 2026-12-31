@@ -20,7 +20,7 @@ export function answerMarkdown(question: string, answer: Answer): string {
   return [
     `# ${question}`, "", answer.answer,
     ...(answer.narrative ? ["", `${answer.narrative.text}`, "", `(Summary by ${answer.narrative.provider}/${answer.narrative.model})`] : []),
-    ...part("Facts", answer.verified_facts.map(cite)), ...part("Interpretation", answer.interpretations.map(cite)), ...part("Possible explanations", answer.hypotheses.map(cite)),
+    ...part("Facts", answer.verified_facts.map(cite)), ...part("Interpretation. Check this yourself", answer.interpretations.map(cite)), ...part("Possible explanations. Check this yourself", answer.hypotheses.map(cite)),
     ...part("Suggested next steps", answer.recommended_actions.map((item) => `- ${item}`)), ...part("Not known", answer.unknowns.map((item) => `- ${item}`)),
     ...part("Sources", answer.sources.map((item) => `${item.id}. ${sourceName(item)}${item.source_url ? ` ${item.source_url}` : ""}`)),
     "", `Confidence: ${answer.confidence}. ${answer.confidence_reason}`
@@ -46,8 +46,8 @@ export function AnswerView({ question, answer, onSource, onAsk, last, busy }: Pr
       <p className="text-base leading-relaxed">{answer.answer}</p>
       {answer.narrative && <div className="rounded-lg bg-sunken p-4"><p>{answer.narrative.text}</p><p className="mt-2 text-[13px] text-muted">Summary written by {answer.narrative.provider} ({answer.narrative.model}). Its citations and numbers were checked against the sources.</p></div>}
       {statements("Facts", "read directly from the repository", answer.verified_facts)}
-      {statements("Interpretation", "worked out by rules", answer.interpretations)}
-      {statements("Possible explanations", "not confirmed", answer.hypotheses)}
+      {statements("Interpretation", "worked out by rules. Check this yourself", answer.interpretations)}
+      {statements("Possible explanations", "not confirmed. Check this yourself", answer.hypotheses)}
       {answer.artifacts.filter((artifact) => artifact.graph).map((artifact) => <div key={artifact.id} className="overflow-hidden rounded-xl border"><Diagram artifact={artifact} /></div>)}
       {answer.recommended_actions.length > 0 && <section><h3 className="text-[13px]">Suggested next steps</h3><ul className="mt-1.5 list-disc space-y-1 pl-5">{answer.recommended_actions.map((item) => <li key={item}>{item}</li>)}</ul></section>}
       {answer.unknowns.length > 0 && <section className="border-l-2 pl-4 text-muted"><h3 className="text-[13px] text-ink">What is not known</h3><ul className="mt-1 space-y-1">{answer.unknowns.map((item) => <li key={item}>{item}</li>)}</ul></section>}

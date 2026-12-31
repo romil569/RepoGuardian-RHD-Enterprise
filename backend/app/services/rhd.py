@@ -191,7 +191,6 @@ REASONS = {
     "POSSIBLE_SECURITY_RISK": "possible security wording",
     "REPOSITORY_HIGH_PRIORITY_LABEL": "labelled high priority",
     "POSSIBLE_RELEASE_REGRESSION": "possible release regression",
-    "MULTIPLE_RELATED_REPORTS": "similar reports exist",
     "ACTIVE_DISCUSSION": "many comments",
     "USER_IMPACT": "affects users",
     "INCOMPLETE_REPORT": "missing details",

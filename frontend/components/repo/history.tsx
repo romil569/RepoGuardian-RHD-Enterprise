@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, Download, FileText, Trash2, Upload } from "lucid
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
-import { EvidencePanel, LabelBadge } from "@/components/app/evidence-panel";
+import { CHECK, EvidencePanel, isPossible, LabelBadge } from "@/components/app/evidence-panel";
 import { Loaded, Page, WithRepository } from "@/components/app/page";
 import { useApp } from "@/components/app/provider";
 import { Badge, Button, Card, Dialog, Empty, Failure, Outside, PageHeader, Segments } from "@/components/ui";
@@ -139,7 +139,7 @@ function OpenReport({ id }: { id: string }) {
 
 const FILTERS = [{ value: "all", label: "All" }, { value: "fact", label: "Facts" }, { value: "possible", label: "Possible" }, { value: "unknown", label: "Not known" }] as const;
 type Filter = (typeof FILTERS)[number]["value"];
-const matches = (row: ReportStatement, filter: Filter) => filter === "all" || (filter === "possible" ? row.label === "interpretation" || row.label === "hypothesis" : row.label === filter);
+const matches = (row: ReportStatement, filter: Filter) => filter === "all" || (filter === "possible" ? isPossible(row.label) : row.label === filter);
 
 function ReportBody({ report, note, actions }: { report: Report; note: string; actions?: React.ReactNode }) {
   const [filter, setFilter] = useState<Filter>("all");
@@ -158,14 +158,17 @@ function ReportBody({ report, note, actions }: { report: Report; note: string; a
         {sections.map((part) => (
           <Card key={part.key} title={part.title}>
             {part.note && <p className="px-4 pb-4 pt-1 text-muted sm:px-5">{part.note}</p>}
-            {part.statements.length > 0 && (
+            {[part.statements.filter((row) => !isPossible(row.label)), part.statements.filter((row) => isPossible(row.label))].map((rows, group) => rows.length > 0 && (
+              <div key={group} className={group && rows.length < part.statements.length ? "border-t" : undefined}>
+              {group === 1 && <p className="bg-high-soft px-4 py-1.5 text-[13px] font-medium text-high sm:px-5">Possible, not certain. {CHECK}.</p>}
               <ul className="divide-y pt-1">
-                {part.statements.map((row) => {
-                  const content = <><span className="w-28 shrink-0"><LabelBadge label={row.label} /></span><span className="min-w-0 flex-1 basis-60 break-words">{row.text}</span></>;
+                {rows.map((row) => {
+                  const content = <><span className="w-28 shrink-0"><LabelBadge label={row.label} /></span><span className="min-w-0 flex-1 basis-60 break-words">{row.text}{isPossible(row.label) && <span className="block text-[13px] text-high">{CHECK}</span>}</span></>;
                   return <li key={row.id}>{row.sources.length > 0 ? <button type="button" onClick={() => setShown(row)} className="row-link flex w-full flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2.5 text-left sm:px-5">{content}<span className="text-[13px] text-accent">Evidence</span></button> : <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2.5 sm:px-5">{content}</div>}</li>;
                 })}
               </ul>
-            )}
+              </div>
+            ))}
             {part.not_listed > 0 && filter === "all" && <p className="border-t px-4 py-2.5 text-[13px] text-muted sm:px-5">{part.not_listed} more {part.not_listed === 1 ? "is" : "are"} not listed in this report.</p>}
             {part.key === "priorities" && filter === "all" && report.recommendations.length > 0 && <div className="border-t px-4 py-3 sm:px-5"><h3 className="text-[13px]">Recommended next steps</h3><ol className="mt-1.5 list-decimal space-y-1 pl-5">{report.recommendations.map((item) => <li key={item.because}>{item.text}</li>)}</ol></div>}
           </Card>

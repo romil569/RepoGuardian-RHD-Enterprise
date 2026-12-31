@@ -12,6 +12,9 @@ const LABELS: Record<ReportLabel, [Tone, string]> = {
   unknown: ["neutral", "This was not checked."]
 };
 
+export const isPossible = (label: ReportLabel) => label === "interpretation" || label === "hypothesis";
+export const CHECK = "Check this yourself";
+
 export function LabelBadge({ label }: { label: ReportLabel }) {
   return <Badge tone={LABELS[label][0]}>{words(label)}</Badge>;
 }
@@ -22,7 +25,7 @@ export function EvidencePanel({ statement, sources, onClose }: { statement: Repo
     <Dialog title="Evidence" side="right" open={statement !== null} onClose={onClose}>
       {statement && (
         <div className="space-y-4 p-5">
-          <LabelBadge label={statement.label} />
+          <div className="flex items-center gap-2"><LabelBadge label={statement.label} />{isPossible(statement.label) && <span className="text-[13px] font-medium text-high">{CHECK}</span>}</div>
           <p className="break-words text-base leading-relaxed">{statement.text}</p>
           <p className="text-[13px] text-muted">{LABELS[statement.label][1]}</p>
           <section>

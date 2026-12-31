@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections import Counter
 from datetime import UTC, datetime
-from itertools import combinations
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -29,7 +29,7 @@ from app.services.pr_intelligence import open_pr_risks
 from app.services.rhd import top_actions
 from app.services.security_intelligence import without_secrets
 from app.services.source_analysis import TEST_RE
-from app.services.triage import duplicate_clusters, open_triage, triage_repository
+from app.services.triage import duplicate_clusters, open_triage
 
 SCHEMA = "repoguardian-report/1"
 FACT, INTERPRETATION, HYPOTHESIS, UNKNOWN = "fact", "interpretation", "hypothesis", "unknown"
@@ -132,10 +132,6 @@ def _overview(db: Session, out: ReportBuilder) -> None:
     if languages := profile.get("languages"):
         total = sum(item["bytes"] for item in languages) or 1
         out.add("overview", FACT, "By size, the program files that were read are " + ", ".join(f"{item['name']} ({_percent(item['bytes'] / total)})" for item in languages[:4]) + ".")
-    if entries := profile.get("entry_points"):
-        nearest = min(path.count("/") for path in entries)
-        entries = [path for path in entries if path.count("/") == nearest][:2]
-        out.add("overview", INTERPRETATION, "Going by the file name, reading can start at " + " or ".join(entries) + ".", *[file_ref(repo, path) for path in entries])
 
 
 PARTS = {"backlog": "issues closed", "staleness": "issues kept fresh", "priority_risk": "free of urgent issues", "duplicate_burden": "free of duplicates", "response": "reply speed", "pr_flow": "pull requests kept fresh", "hygiene": "project files in place"}
@@ -171,14 +167,9 @@ def _priorities(db: Session, out: ReportBuilder) -> list[dict[str, Any]]:
     weak = {item.number for item in open_triage(db, out.repo.id) if _weak_security(item)}
     weak |= {int(item["github_pr_number"]) for item in open_pr_risks(db, out.repo.id) if _weak_risk(item)}
     weak |= {row.github_pr_number for row in db.query(PullRequest).filter_by(repository_id=out.repo.id, state="OPEN", is_draft=True)}  # not ready for a review yet
-    alike = {source["github_number"] for source in out._sources.sources if any(source["id"] in row["sources"] for row in out.rows["duplicates"])}
     ranked = []
     for item in top_actions(db, out.repo.id, 25):
         reasons = [REASONS.get(reason, reason) for reason in str(item["reason"]).split(", ")]
-        if "similar reports exist" in reasons and item["affected"]["number"] not in alike:
-            reasons.remove("similar reports exist")
-            if item["priority"] == "MEDIUM":
-                continue
         reasons = [reason for reason in reasons if reason != "missing details"]  # lowers the priority, so it is no reason for it
         if item["affected"]["type"] != "pull_request" and REQUEST.search(str(item["affected"]["title"])):
             continue
@@ -214,21 +205,14 @@ def _incomplete(db: Session, out: ReportBuilder) -> None:
 
 
 def _duplicates(db: Session, out: ReportBuilder) -> None:
+    """Only reports with the same title. Pairs that only sound alike were wrong 4 times out of 5 when we checked, so they are counted, not shown."""
     clusters: list[dict[str, Any]] = duplicate_clusters(db, out.repo.id, limit=1000)
-    triage = triage_repository(db, out.repo.id)
-    authors = dict(db.query(Issue.id, Issue.author).filter_by(repository_id=out.repo.id).all())
     for cluster in clusters:
         members: Any = cluster["members"]
-        inside = {item["source_id"] for item in members}
-        links: list[Any] = [link for number in inside for link in list(triage[number].duplicates["duplicate_candidates"]) if link["candidate_issue_id"] in inside]  # type: ignore[call-overload]
-        # Reports about the same function share its name. The rest of the text or the whole title has to agree as well.
-        if not any((link["semantic_similarity"] >= 0.5 and link["final_duplicate_score"] >= 0.7) or link["keyword_overlap"] >= 0.7 for link in links):
-            out.omit("possible duplicates that share only a few words")
-            continue
-        # Somebody who files two reports with different titles sees two problems.
-        same_person = all(authors[one["source_id"]] == authors[two["source_id"]] and one["title"].strip().lower() != two["title"].strip().lower() for one, two in combinations(members, 2))
-        if same_person and authors[members[0]["source_id"]]:
-            out.omit("similar issues that one person reported as separate problems")
+        titles = Counter(" ".join(re.findall(r"\w+", item["title"].lower())) for item in members)
+        members = [item for item in members if titles[" ".join(re.findall(r"\w+", item["title"].lower()))] > 1]
+        if not members:
+            out.omit("possible duplicates that only sound alike")
             continue
         out.add("duplicates", HYPOTHESIS, f"{', '.join('#' + str(item['number']) for item in members)} may describe the same problem: " + "; ".join(f"\"{item['title']}\"" for item in members[:3]) + ".", *members[:4])
     if not out.rows["duplicates"]:
@@ -478,13 +462,17 @@ def to_markdown(report: dict[str, Any]) -> str:
     lines = [
         f"# RepoGuardian report: {report['repository']['full_name']}", "",
         f"Created {report['created_at'][:16].replace('T', ' ')} UTC. Written by fixed rules, not a language model. Check the linked sources before acting.", "",
-        f"{count(counts['fact'], 'fact')}, {count(counts['possible'], 'possible statement')}, {count(counts['left_out'], 'weak statement')} left out. A fact can be checked by opening its source. An interpretation or a hypothesis can be wrong.",
+        f"{count(counts['fact'], 'fact')}, {count(counts['possible'], 'possible statement')}, {count(counts['left_out'], 'weak statement')} left out. A fact can be checked by opening its source. A possible statement can be wrong: check it yourself.",
     ]
     for part in report["sections"]:
         lines += ["", f"## {part['title']}", ""]
-        for row in part["statements"]:
-            links = ", ".join(_link(sources[number]) for number in row["sources"][:4])
-            lines.append(f"- **{row['label'].capitalize()}:** {_escape(row['text'])}{f' ({links})' if links else ''}")
+        groups = [[row for row in part["statements"] if (row["label"] in POSSIBLE) == possible] for possible in (False, True)]
+        for title, rows in zip(("", "### Possible. Check this yourself"), groups, strict=True):
+            if title and rows:
+                lines += [*([""] if groups[0] else []), title, ""]
+            for row in rows:
+                links = ", ".join(_link(sources[number]) for number in row["sources"][:4])
+                lines.append(f"- **{row['label'].capitalize()}:** {_escape(row['text'])}{f' ({links})' if links else ''}")
         if part["note"]:
             lines.append(_escape(part["note"]))
         elif not part["statements"]:

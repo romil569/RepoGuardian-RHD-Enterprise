@@ -76,7 +76,11 @@ On 30 and 31 December 2026 every statement of 15 reports was checked against Git
 
 **The goal of 95% correct facts was not reached in any round.** All 6 wrong facts of round 3 were of two kinds: how many files import a file (3), and which files a project does not have (3). Both kinds now carry the label "interpretation" and count as possible. The other 64 facts of round 3 were correct. No new repository was checked after this change, so there is no measured number for the version you use now.
 
-"Possible" statements are judgments, and about 1 in 4 is wrong. The most frequent error is calling two issues similar when they are different problems.
+"Possible" statements are judgments, and about 1 in 4 was wrong. The report lists them apart from the facts, with "Check this yourself" beside each one.
+
+On 31 December the kinds that were wrong most often were removed. In round 3 these were: issues that only sound alike (4 of 5 wrong), priorities that rested on them (3 of 3 wrong), and the file where reading can start (1 of 3 wrong). Only issues with the same title are still called possible duplicates in the report. Without these kinds, 39 of the 42 remaining possible statements of round 3 were right. This is not a new measurement, because the rule was made after seeing the errors. **Until somebody checks new repositories, expect 72.6%.**
+
+The Duplicates filter on the Issues page and the answer to "Show duplicate issues" still list issues that sound alike. Both say that you have to check them.
 
 One reader marked all statements: the AI agent that wrote the rules. The maintainers did not check them.
 
