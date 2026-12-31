@@ -5,7 +5,7 @@ const PAGES = ["/", "/chat", "/chat?q=Investigate%20issue%20%239", "/issues", "/
 const CONTROLS = "button, a[href], select, summary, input, textarea, [role=button], [role=tab], [role=option], [tabindex='0']:not([role=region])"; // a region is an area that the keyboard can scroll, not a control
 const IRREVERSIBLE = /^(Remove|Delete|Remove repository|Delete conversation|Copied)$/;
 
-type Control = { index: number; name: string; tag: string; idle: boolean; group: string };
+type Control = { index: number; name: string; tag: string; idle: boolean; group: string; asked: boolean };
 
 async function settle(page: Page) {
   await page.waitForLoadState("domcontentloaded");
@@ -13,10 +13,20 @@ async function settle(page: Page) {
   await page.waitForTimeout(120);
 }
 
+/** The first line of an error, and what the click was waiting for. */
+const why = (error: unknown) => { const lines = String(error).split("\n"); return `${lines[0].slice(0, 160)} ${lines.filter((line) => /intercepts|not stable|not visible|outside|detached|not enabled/.test(line)).slice(-1)[0]?.trim().slice(0, 240) ?? ""}`.trim(); };
+
 /** Finds the same control again after a reload. Lists such as the conversations may have grown meanwhile. */
 async function again(scope: Locator, control: Control) {
   const label = (name: string) => name.replace(/Why:.*/, "").replace(/\d+/g, "").replace("Investigate again", "Investigate"); // counts and the first investigation change while the tests work
-  const match = (await controls(scope)).find((item) => label(item.name) === label(control.name) && item.tag === control.tag);
+  const find = async () => (await controls(scope)).find((item) => label(item.name) === label(control.name) && item.tag === control.tag);
+  let match = await find();
+  for (let attempt = 0; attempt < 10; attempt += 1) { // an answer that is still arriving moves the controls below it
+    await scope.page().waitForTimeout(80);
+    const next = await find();
+    if (next?.index === match?.index) break;
+    match = next;
+  }
   return match ? scope.locator(CONTROLS).nth(match.index) : null;
 }
 
@@ -37,7 +47,7 @@ function controls(scope: Locator): Promise<Control[]> {
       if (row && !item.closest("nav, header") && count > 2) return [];
       const here = item.getAttribute("href");
       const idle = item.getAttribute("aria-current") !== null || item.getAttribute("aria-pressed") === "true" || item.getAttribute("aria-selected") === "true" || (here !== null && new URL(here, location.href).href === location.href) || (item as HTMLInputElement).checked === true;
-      return [{ index, name, tag: item.tagName.toLowerCase(), idle, group }];
+      return [{ index, name, tag: item.tagName.toLowerCase(), idle, group, asked: !!item.closest("li") && /[?&]c=/.test(item.closest("li")?.querySelector("a")?.getAttribute("href") ?? "") }];
     });
   });
 }
@@ -87,7 +97,9 @@ for (const path of PAGES) {
     let now = "";
     page.on("console", (message) => message.type() === "error" && !/Failed to load resource/.test(message.text()) && problems.push(`${now}: console ${message.text().slice(0, 160)}`));
     page.on("pageerror", (error) => problems.push(`${now}: ${error.message.slice(0, 160)}`));
-    page.on("response", (response) => response.status() >= 400 && problems.push(`${now}: ${response.status()} ${response.url()}`));
+    // 409 on a decision: another layout, which shares the server, decided the same item a moment earlier. The server must refuse the second one.
+    const decided = (response: { status(): number; url(): string }) => response.status() === 409 && /\/action-recommendations\/\d+\/(approve|reject)$/.test(response.url());
+    page.on("response", (response) => response.status() >= 400 && !decided(response) && problems.push(`${now}: ${response.status()} ${response.url()}`));
     const open = async () => {
       await page.goto(path);
       await settle(page);
@@ -98,6 +110,7 @@ for (const path of PAGES) {
     const covered = (await page.getByRole("dialog").count()) > 0;
     const scope = covered ? page.getByRole("dialog").last() : path === "/" ? page.locator("body") : page.locator("main");
     let clicked = 0;
+    let asked = 0; // every question adds a conversation to the menu. Four of these controls are enough, or each press would add more work for the next one
     const gone: string[] = []; // the four layouts share one server, so another one may have dealt with an item meanwhile
     const list = (await controls(scope)).filter((item) => !item.idle);
     for (const control of list) {
@@ -112,7 +125,7 @@ for (const path of PAGES) {
         clicked += 1;
         if (!effects.length) problems.push(`${now}: nothing happened`);
       } catch (error) {
-        problems.push(`${now}: ${String(error).split("\n")[0].slice(0, 160)}`);
+        problems.push(`${now}: ${why(error)}`);
         continue;
       }
       // One level deeper: what this control opened, in a dialog or in the page itself.
@@ -122,7 +135,7 @@ for (const path of PAGES) {
       await page.waitForLoadState("networkidle").catch(() => undefined);
         await page.waitForTimeout(400);
       const known = new Set(list.map((item) => item.name));
-      const inside = (await controls(inner()).catch(() => [])).filter((item) => !item.idle && !IRREVERSIBLE.test(item.name) && (opened || !known.has(item.name))).slice(0, 30);
+      const inside = (await controls(inner()).catch(() => [])).filter((item) => !item.idle && !IRREVERSIBLE.test(item.name) && (opened || !known.has(item.name)) && (!item.asked || (asked += 1) <= 4)).slice(0, 30);
       for (const item of inside) {
         now = `${path} "${control.name}" > "${item.name}"`;
         await open();
@@ -137,7 +150,7 @@ for (const path of PAGES) {
           clicked += 1;
           if (!effects.length) problems.push(`${now}: nothing happened`);
         } catch (error) {
-          problems.push(`${now}: ${String(error).split("\n")[0].slice(0, 160)}`);
+          problems.push(`${now}: ${why(error)}`);
         }
       }
     }
