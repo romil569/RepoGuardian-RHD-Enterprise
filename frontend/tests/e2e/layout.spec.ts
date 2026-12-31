@@ -17,9 +17,9 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.locator("main").getByRole("status", { name: "Loading" })).toHaveCount(0);
       const box = await page.evaluate(() => {
         const main = document.querySelector("main") as HTMLElement;
-        return { page: document.documentElement.scrollWidth - innerWidth, main: main.scrollWidth - main.clientWidth, unnamed: [...document.querySelectorAll("button, a[href], input, select, textarea")].filter((item) => !(item.getAttribute("aria-label") || item.getAttribute("title") || item.textContent?.trim() || (item as HTMLInputElement).labels?.length)).map((item) => item.outerHTML.slice(0, 120)) };
+        return { page: document.documentElement.scrollWidth - innerWidth, below: document.documentElement.scrollHeight - innerHeight, main: main.scrollWidth - main.clientWidth, unnamed: [...document.querySelectorAll("button, a[href], input, select, textarea")].filter((item) => !(item.getAttribute("aria-label") || item.getAttribute("title") || item.textContent?.trim() || (item as HTMLInputElement).labels?.length)).map((item) => item.outerHTML.slice(0, 120)) };
       });
-      expect(box, path).toEqual({ page: 0, main: 0, unnamed: [] });
+      expect(box, path).toEqual({ page: 0, below: 0, main: 0, unnamed: [] });
     }
     expect(errors).toEqual([]);
   });

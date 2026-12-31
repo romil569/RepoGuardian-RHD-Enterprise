@@ -17,8 +17,9 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
     if (open && !ref.current?.open) ref.current?.showModal();
     if (!open && ref.current?.open) ref.current.close();
   }, [open]);
+  // "close" arrives a moment after Escape. Without onCancel, Ctrl+K in between would be lost.
   return (
-    <dialog ref={ref} aria-label="Search and commands" onClose={onClose} onClick={(event) => event.target === ref.current && ref.current?.close()} className="mx-auto mt-[12vh] w-[min(calc(100vw-1.5rem),36rem)] rounded-2xl border bg-surface p-0 text-ink shadow-pop backdrop:bg-black/50">
+    <dialog ref={ref} aria-label="Search and commands" onCancel={onClose} onClose={(event) => !event.currentTarget.open && onClose()} onClick={(event) => event.target === ref.current && ref.current?.close()} className="mx-auto mt-[12vh] w-[min(calc(100vw-1.5rem),36rem)] rounded-2xl border bg-surface p-0 text-ink shadow-pop backdrop:bg-black/50">
       {open && <Commands close={() => ref.current?.close()} />}
     </dialog>
   );

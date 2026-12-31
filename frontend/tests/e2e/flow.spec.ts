@@ -92,7 +92,7 @@ test("command palette works from the keyboard", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("h1:visible")).toBeVisible();
   await page.keyboard.press("Control+k");
-  const search = page.getByRole("combobox");
+  const search = page.getByRole("combobox", { name: "Search pages, issues" });
   await expect(search).toBeFocused();
   await search.fill("transparency");
   await expect(page.getByRole("option", { name: /#14/ })).toBeVisible();
@@ -101,6 +101,17 @@ test("command palette works from the keyboard", async ({ page }) => {
   await expect(page.getByRole("dialog", { name: "Issue #14" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/issues$/);
+  for (let round = 0; round < 5; round += 1) { // pressed right after Escape, the shortcut used to be lost
+    await page.keyboard.press("Control+k");
+    await expect(search).toBeFocused();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+k");
+    await expect(search).toBeFocused();
+    await page.waitForTimeout(100);
+    await expect(search).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(search).toHaveCount(0);
+  }
 });
 
 test("issue filters, search and sorting change the list", async ({ page }) => {

@@ -229,7 +229,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <Notifications />
           <ThemeMenu />
         </header>
-        <main id="main" tabIndex={-1} key={pathname} className="min-h-0 flex-1 overflow-y-auto focus-visible:outline-none">
+        <main id="main" tabIndex={-1} key={pathname} className="relative min-h-0 flex-1 overflow-y-auto focus-visible:outline-none">
           {repositoriesError && pathname !== "/settings" ? <div className="mx-auto max-w-3xl p-6"><Failure error={repositoriesError} retry={refresh} /></div> : children}
         </main>
       </div>
