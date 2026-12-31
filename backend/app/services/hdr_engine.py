@@ -254,7 +254,7 @@ class Engine:
         free = sum(self._known(item) is not None for item in left)
         chosen = left[: free + limit] if limit else left
         for number, item in enumerate(chosen):
-            if seconds is not None and number > free and time.monotonic() - started > seconds:
+            if seconds is not None and number > free and time.monotonic() - started >= seconds:
                 break
             self.deadline = time.monotonic() + self.finding_seconds
             self.emit("sorting", {"id": item["id"], "title": str(item.get("title"))[:200], "done": number, "total": len(chosen)})

@@ -159,6 +159,7 @@ def test_a_failed_connection_says_why_and_never_opens(desk, tmp_path, change, re
 def test_only_the_change_that_was_shown_can_be_committed(desk) -> None:
     desk.connect()
     view = desk.approve("ISSUE-18")
+    assert view["phase"] == "commit", [finding(view, "ISSUE-18"), view["log"][-6:]]
     for body in ({"id": "ISSUE-18", "print": "0" * 64}, {"id": "ISSUE-24", "print": finding(view, "ISSUE-18")["print"]}):
         assert "not the change that waits" in desk.do("commit", body, 409)["detail"]
     (desk.clone / "tracker/map.py").write_text("import os\n")  # changed behind the person's back
