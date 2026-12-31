@@ -21,7 +21,7 @@ It only reads from GitHub, unless you turn writes on and approve a change yourse
 | Fix chosen findings in a copy on your computer, with a free local AI model | Fixes, Connect HDR |
 | See what was done and decided | Audit log |
 
-Every answer keeps verified facts, interpretations, hypotheses and unknowns apart, and shows a confidence level with its reason.
+Reports list facts first. Statements that are only possible stand apart, with "Check this yourself" beside them.
 
 ## Start on Windows
 
@@ -73,13 +73,26 @@ flowchart LR
 
 The findings come from rules, not from a language model. If you connect one (Ollama, Groq, OpenRouter or OpenAI), it rephrases the result and helps to pick the analysis for an unclear question. Its text is dropped when it cites an unknown source or adds a number. More in [architecture.md](docs/architecture.md).
 
+## How accurate it is
+
+| Measured | Result |
+| --- | --- |
+| Statements marked **Fact** | **92.2%** right (200 of 217). The target was 95% |
+| Statements marked as only possible | **72.6%** right (135 of 186), so about 1 in 4 was wrong |
+| HDR in **Fast** mode | fixed **13 of 20** small planted bugs |
+| HDR in **Careful** mode | fixed **16 of 20** of the same bugs |
+
+The first two come from 15 public repositories that the rules had not seen, read by one AI reader and not by a person. After that, the kinds of possible statements that were wrong most often were removed. The new share has not been measured, so expect 72.6%.
+
+In the last run of the 20 bugs, no wrong fix passed. In the run before, one wrong fix passed all tests, so read every change before you approve it. [evaluation.md](docs/evaluation.md) and [hdr.md](docs/hdr.md) have the details.
+
 ## Current state
 
 | | |
 | --- | --- |
 | Tests | 640 backend and HDR tests, 128 browser tests and the MCP checks pass |
 | Speed on one laptop (RTX 5050 8 GB) | First results of a normal repository in about 6 seconds, the full report in about 17, a refresh in about 4 |
-| Tried for real | Windows 11, and read-only analyses of four public repositories, compared with GitHub. About 3 of 4 statements were right on repositories it had never seen |
+| Tried for real | Windows 11, and read-only analyses of public repositories, compared with GitHub |
 | Not tried yet | Private repositories on live GitHub, posting to GitHub, CI on GitHub, a real cloud model, Firefox and Safari |
 | Public demo | <https://repoguardian-rhd.vercel.app> runs an earlier version |
 | Not included | User accounts, GitHub App sign-in, meaning-based search, trained models |

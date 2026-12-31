@@ -26,11 +26,11 @@ The owner approved going from gate to gate without stopping, as long as the chec
 
 ## Next step
 
-Run the final version on the laptop: the 10 bugs in Fast, the app in Chrome and Edge, and all tests. Then Gate 7 audit, Gate 8 fixes, Gate 9 handover.
+Try every feature in Chrome on the laptop, fix what fails, run all tests once on the final code, push one branch and open one pull request. The preview video comes last.
 
 ## Open problems
 
-- "Possible" statements are judgments and are often wrong: 135 of 186 were right (73%).
+- "Possible" statements are judgments and are often wrong: 135 of 186 were right (72.6%). The kinds that were wrong most often were removed after that.
 - The accuracy numbers come from one AI reader, not from a person.
 
 ## Not tested yet
@@ -44,5 +44,4 @@ Run the final version on the laptop: the 10 bugs in Fast, the app in Chrome and 
 
 ## Where the code is
 
-- Branch `command-deck`. The state before Gate 2 is on `before-gate2`. Everything is local, nothing was pushed.
-- The folder on the Windows laptop still holds the version from before this work and has no git.
+- Branch `enterprise-command-deck`, made from `main` of the GitHub repository. The laptop project has the same commits.
