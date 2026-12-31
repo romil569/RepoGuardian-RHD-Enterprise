@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -94,7 +95,10 @@ def read_setup(repo: Repository = Depends(require_repository)) -> dict[str, obje
     version = hdr_setup.ollama_version()
     clones = hdr_setup.find_clones(repo.full_name)
     if choice.get("clone") and choice["clone"] not in clones:
-        clones.insert(0, str(choice["clone"]))
+        if hdr_setup.is_clone_of(Path(str(choice["clone"])), repo.full_name):
+            clones.insert(0, str(choice["clone"]))
+        else:  # a wrong folder that was typed once is not offered again
+            choice = {name: value for name, value in choice.items() if name != "clone"}
     return {"memory": ram, "graphics": card, "ollama": version, "models": hdr_setup.installed_models() if version else [], "suggestions": {speed: hdr_setup.suggest(ram, card, speed) for speed in ("fast", "careful")}, "clones": clones, "choice": choice}
 
 

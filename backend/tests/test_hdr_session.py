@@ -150,6 +150,9 @@ def test_a_failed_connection_says_why_and_never_opens(desk, tmp_path, change, re
     assert reason in view["problem"]["reason"] and view["problem"]["next"] and [row["state"] for row in view["checks"]] == states
     if change.get("dirty"):
         assert (desk.clone / "README.md").read_text() == "my own work"
+    if change.get("clone") == "elsewhere":  # a wrong folder is not offered as a copy the next time
+        setup = desk.api.get(f"{desk.base}/setup").json()
+        assert folder not in setup["clones"] and "clone" not in setup["choice"] and setup["choice"]["model"]
     # The next try is a new one.
     if "ollama" in change:
         desk.patch.setattr(hdr_setup, "ollama_version", lambda: "0.40.0")
