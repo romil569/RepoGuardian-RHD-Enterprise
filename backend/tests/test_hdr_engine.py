@@ -281,3 +281,6 @@ def test_a_test_must_use_the_example_from_the_finding() -> None:
     assert weak_test(good, said, code) is None
     assert "austen" in str(weak_test(good.replace("Austen", "x"), said, code))
     assert weak_test(good.replace("Austen", "x"), "Search is broken.", code) is None
+    said, code = 'A stew of 120 minutes shows "2 h 0 min". Please show just "2 h".', '"""120 becomes "2 h"."""'
+    assert weak_test("def test_text():\n    assert as_text(120) == '2 h'\n", said, code) is None
+    assert weak_test("def test_text():\n    assert as_text(180) == '3 h'\n", said, code)
