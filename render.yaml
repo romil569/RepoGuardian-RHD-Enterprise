@@ -25,11 +25,13 @@ services:
         value: "true"
       - key: ENABLE_PUBLIC_WRITE_ACTIONS
         value: "false"
+      - key: GITHUB_WRITE_MODE
+        value: disabled
+      - key: ENABLE_STARTUP_SCHEMA_CREATE
+        value: "false"
       - key: RATE_LIMIT_EXPENSIVE_MAX_REQUESTS
         value: "8"
       - key: DATABASE_URL
-        sync: false
-      - key: REDIS_URL
         sync: false
       - key: FRONTEND_URL
         sync: false

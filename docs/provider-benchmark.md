@@ -1,5 +1,7 @@
 # Provider Benchmark
 
+> **Historical record.** This describes an earlier version and is kept for reference. Its status words and test results do not apply to the current code. See [RELEASE_READINESS.md](RELEASE_READINESS.md) for the current state.
+
 Collected during activation on 2026-08-20.
 
 No API keys are printed or stored in this document.

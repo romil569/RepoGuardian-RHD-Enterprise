@@ -12,6 +12,19 @@ from app.services.github_sync import sync_repository
 logger = logging.getLogger(__name__)
 
 
+def sync_all() -> None:
+    db = SessionLocal()
+    try:
+        for repository_id in [row for (row,) in db.query(Repository.id)]:
+            try:
+                sync_repository(db, repository_id)
+            except Exception:  # one unreachable repository must not stop the others
+                db.rollback()
+                logger.exception("scheduled repository sync failed", extra={"repository_id": repository_id})
+    finally:
+        db.close()
+
+
 class RepositorySyncScheduler:
     def __init__(self) -> None:
         self._task: asyncio.Task[None] | None = None
@@ -33,16 +46,7 @@ class RepositorySyncScheduler:
         interval = max(settings.repo_sync_interval_minutes, 5) * 60
         while True:
             await asyncio.sleep(interval)
-            db = SessionLocal()
-            try:
-                for repo in db.query(Repository).all():
-                    logger.info("scheduled repository sync started", extra={"repository": repo.full_name})
-                    sync_repository(db, repo.id)
-                    logger.info("scheduled repository sync completed", extra={"repository": repo.full_name})
-            except Exception:
-                logger.exception("scheduled repository sync failed")
-            finally:
-                db.close()
+            await asyncio.to_thread(sync_all)
 
 
 scheduler = RepositorySyncScheduler()

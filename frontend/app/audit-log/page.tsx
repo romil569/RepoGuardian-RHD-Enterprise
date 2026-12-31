@@ -1,13 +1,13 @@
-import { AuditLog } from "@/components/audit/audit-log";
-import { Sidebar } from "@/components/ui/sidebar";
+import type { Metadata } from "next";
+import { Suspense } from "react";
+import { AuditView } from "@/components/repo/audit";
 
-export default function AuditLogPage() {
+export const metadata: Metadata = { title: "Audit log" };
+
+export default function Page() {
   return (
-    <main className="flex min-h-screen flex-col md:flex-row">
-      <Sidebar />
-      <section className="min-w-0 flex-1 px-5 py-6 md:px-8">
-        <AuditLog />
-      </section>
-    </main>
+    <Suspense>
+      <AuditView />
+    </Suspense>
   );
 }

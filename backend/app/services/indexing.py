@@ -1,99 +1,77 @@
+"""Builds the searchable evidence index of one repository.
+
+History (issues, PRs, releases) and source text are refreshed separately, so syncing
+issues never discards the code index. Secrets are redacted before anything is stored
+in the index.
+"""
+
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
-from sqlalchemy import delete
+from sqlalchemy import delete, func
 from sqlalchemy.orm import Session
 
 from app.db.models import Comment, IndexedDocument, Issue, PullRequest, Release
+from app.services.security_intelligence import redact_untrusted_text
 from app.services.text import vectorize
 
+HISTORY_TYPES = ("issue", "pull_request", "release")
+SOURCE_TYPES = ("code", "doc")
+TITLE_WEIGHT = 3
 
-def _upsert_document(
-    db: Session,
-    *,
-    repository_id: int,
-    source_type: str,
-    source_id: int,
-    github_number: int | None,
-    title: str,
-    source_url: str | None,
-    text: str,
-    created_at,
-    updated_at,
-) -> None:
-    existing = (
-        db.query(IndexedDocument)
-        .filter_by(repository_id=repository_id, source_type=source_type, source_id=source_id)
-        .one_or_none()
+
+def build_document(repository_id: int, source_type: str, source_id: int, title: str, text: str, **fields: Any) -> IndexedDocument:
+    safe_title = str(redact_untrusted_text(title)["redacted_text"])[:1024]
+    safe_text = str(redact_untrusted_text(text)["redacted_text"])
+    vector = vectorize(safe_text)
+    for token, count in vectorize(safe_title).items():
+        vector[token] = vector.get(token, 0.0) + TITLE_WEIGHT * count
+    return IndexedDocument(
+        repository_id=repository_id,
+        source_type=source_type,
+        source_id=source_id,
+        title=safe_title,
+        text=safe_text,
+        token_vector=vector,
+        indexed_at=datetime.now(UTC),
+        **fields,
     )
-    data = {
-        "repository_id": repository_id,
-        "source_type": source_type,
-        "source_id": source_id,
-        "github_number": github_number,
-        "title": title,
-        "source_url": source_url,
-        "text": text,
-        "token_vector": vectorize(f"{title}\n{text}"),
-        "created_at": created_at,
-        "updated_at": updated_at,
-        "indexed_at": datetime.now(UTC),
-    }
-    if existing:
-        for key, value in data.items():
-            setattr(existing, key, value)
-    else:
-        db.add(IndexedDocument(**data))
+
+
+def clear_documents(db: Session, repository_id: int, source_types: tuple[str, ...]) -> None:
+    db.execute(delete(IndexedDocument).where(IndexedDocument.repository_id == repository_id, func.lower(IndexedDocument.source_type).in_(source_types)))
 
 
 def index_repository(db: Session, repository_id: int) -> int:
-    db.execute(delete(IndexedDocument).where(IndexedDocument.repository_id == repository_id))
-    count = 0
-    for issue in db.query(Issue).filter_by(repository_id=repository_id).all():
-        comments = db.query(Comment).filter_by(repository_id=repository_id, issue_id=issue.id).all()
-        comment_text = "\n\n".join(comment.body or "" for comment in comments)
-        body = "\n\n".join(part for part in [issue.body or "", comment_text] if part)
-        _upsert_document(
-            db,
-            repository_id=repository_id,
-            source_type="ISSUE",
-            source_id=issue.id,
-            github_number=issue.github_issue_number,
-            title=issue.title,
-            source_url=issue.html_url,
-            text=body,
-            created_at=issue.created_at,
-            updated_at=issue.updated_at,
+    """Re-index issues, pull requests and releases. Source documents are left alone."""
+    comments: dict[int, list[str]] = {}
+    for issue_id, body in db.query(Comment.issue_id, Comment.body).filter(Comment.repository_id == repository_id).order_by(Comment.created_at):
+        if issue_id and body:
+            comments.setdefault(issue_id, []).append(body)
+    documents = [
+        build_document(
+            repository_id, "ISSUE", issue.id, issue.title, "\n\n".join([issue.body or "", " ".join(issue.labels or []), *comments.get(issue.id, [])])[:20_000],
+            github_number=issue.github_issue_number, source_url=issue.html_url, created_at=issue.created_at, updated_at=issue.updated_at,
         )
-        count += 1
-    for pr in db.query(PullRequest).filter_by(repository_id=repository_id).all():
-        _upsert_document(
-            db,
-            repository_id=repository_id,
-            source_type="PULL_REQUEST",
-            source_id=pr.id,
-            github_number=pr.github_pr_number,
-            title=pr.title,
-            source_url=pr.html_url,
-            text=pr.body or "",
-            created_at=pr.created_at,
-            updated_at=pr.updated_at,
+        for issue in db.query(Issue).filter_by(repository_id=repository_id)
+    ]
+    documents += [
+        build_document(
+            repository_id, "PULL_REQUEST", pr.id, pr.title, "\n\n".join([pr.body or "", *(str(item.get("path")) for item in (pr.files or [])[:100])])[:20_000],
+            github_number=pr.github_pr_number, source_url=pr.html_url, created_at=pr.created_at, updated_at=pr.updated_at,
         )
-        count += 1
-    for release in db.query(Release).filter_by(repository_id=repository_id).all():
-        _upsert_document(
-            db,
-            repository_id=repository_id,
-            source_type="RELEASE",
-            source_id=release.id,
-            github_number=None,
-            title=release.name or release.tag,
-            source_url=release.html_url,
-            text=release.body or "",
-            created_at=release.published_at,
-            updated_at=release.last_synced_at,
+        for pr in db.query(PullRequest).filter_by(repository_id=repository_id)
+    ]
+    documents += [
+        build_document(
+            repository_id, "RELEASE", release.id, f"{release.tag} {release.name}" if release.name and release.name != release.tag else release.tag, (release.body or "")[:20_000],
+            github_number=None, source_url=release.html_url, created_at=release.published_at, updated_at=release.published_at,
         )
-        count += 1
+        for release in db.query(Release).filter_by(repository_id=repository_id)
+    ]
+    clear_documents(db, repository_id, HISTORY_TYPES)
+    db.add_all(documents)
     db.commit()
-    return count
+    return len(documents)

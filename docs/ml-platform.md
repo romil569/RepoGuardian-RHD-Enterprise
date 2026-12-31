@@ -1,27 +1,5 @@
-# ML Platform
+# Machine learning
 
-RHD ML is represented as explicit model cards. A model is not described as trained unless it has sufficient rows and validation.
+**RepoGuardian contains no trained model.** Categories, priorities, duplicates and risks come from fixed rules. `GET /api/platform/ml-models` says so for each task.
 
-Current model status values:
-
-- `TRAINED_AND_VALIDATED`
-- `TRAINED_LOW_DATA_WARNING`
-- `NOT_TRAINED_INSUFFICIENT_DATA`
-- `DETERMINISTIC_FALLBACK`
-
-Current model registry:
-
-- Duplicate ML
-- Priority ML
-- PR Risk ML
-- Resolution Time ML
-- Backlog Forecasting
-- Anomaly Detection
-- Release Risk
-- Reviewer Recommendation
-
-Current implementation status:
-
-All listed models report deterministic fallback or insufficient training data unless reproducible training rows are provided. Existing deterministic engines remain the production demo fallback.
-
-Future training rows must record repository, target, timestamp, feature version, and split assignment to reduce leakage risk.
+A model would need enough labelled examples from real repositories, a split by time, and a measured gain over the rules. Corrections by maintainers are stored for that purpose. The collection plan is in [ml-data-strategy.md](ml-data-strategy.md).

@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.db.models import ActionRecommendation, Comment, HumanFeedback, Investigation, Issue, PullRequest, Repository
+from app.db.models import ActionRecommendation, Comment, HumanFeedback, Investigation, Issue, Repository
 from app.github.client import GitHubAuthenticationError, GitHubNotFoundError, GitHubServiceError, GitHubCliService
 from app.services.audit import log_audit_event
 
@@ -21,7 +21,7 @@ ALLOWED_ACTION_TYPES = {
     "ESCALATE_FOR_MAINTAINER_REVIEW",
     "ESCALATE_FOR_SECURITY_REVIEW",
 }
-ALLOWED_STATUSES = {"PENDING", "APPROVED", "REJECTED", "EXECUTING", "EXECUTED", "FAILED", "CANCELLED"}
+ALLOWED_STATUSES = {"PENDING", "APPROVED", "REJECTED", "EXECUTING", "EXECUTED", "FAILED", "CANCELLED", "CLOSED"}
 WRITE_ACTION_TYPES = {
     "ADD_LABEL",
     "POST_COMMENT",
@@ -161,17 +161,28 @@ def generate_recommendation_for_investigation(db: Session, investigation: Invest
         action_type = "NO_ACTION"
         reason = "Low-risk documentation issue can remain in the normal queue without noisy automation."
 
+    signature = _signature(issue.repository, issue, action_type, payload)
+    waiting = db.query(ActionRecommendation).filter_by(issue_id=issue.id, status="PENDING").all()
+    same = next((item for item in waiting if item.execution_signature == signature), None)
+    if same:
+        # Investigating an unchanged issue again must not fill the queue with copies.
+        same.investigation_id = investigation.id
+        db.flush()
+        return same
+    for item in waiting:
+        item.status = "CANCELLED"
+        item.failure_reason = "Replaced by a newer investigation of the same issue"
     recommendation = ActionRecommendation(
         repository_id=investigation.repository_id,
         issue_id=investigation.issue_id,
         investigation_id=investigation.id,
         action_type=action_type,
-        status="PENDING",
+        status="CLOSED" if action_type == "NO_ACTION" else "PENDING",
         recommended_payload=payload,
         reason=reason,
         confidence=round(confidence, 4),
-        policy_decision="PENDING_REVIEW",
-        execution_signature=_signature(issue.repository, issue, action_type, payload),
+        policy_decision="NOT_NEEDED" if action_type == "NO_ACTION" else "PENDING_REVIEW",
+        execution_signature=signature,
     )
     db.add(recommendation)
     db.flush()
@@ -198,7 +209,7 @@ def validate_policy(db: Session, recommendation: ActionRecommendation) -> Policy
         return PolicyResult("BLOCKED", "Unsupported action type")
     if action_type == "NO_ACTION":
         return PolicyResult("ALLOWED", "No external write will be executed")
-    if action_type in WRITE_ACTION_TYPES and repository.full_name != settings.allowed_write_repository:
+    if action_type in WRITE_ACTION_TYPES and repository.full_name.lower() != settings.allowed_write_repository.lower():
         return PolicyResult("BLOCKED", "Repository is not in the write allow-list")
     if settings.require_human_approval and recommendation.status not in {"APPROVED", "EXECUTING"}:
         return PolicyResult("BLOCKED", "Human approval is required before execution")
@@ -301,7 +312,7 @@ def _execute_comment(db: Session, service: GitHubCliService, repository: Reposit
 
 def execute_recommendation(db: Session, recommendation: ActionRecommendation, service: GitHubCliService | None = None, actor: str = MAINTAINER_ACTOR) -> ActionRecommendation:
     if settings.github_write_mode == "disabled":
-        raise ActionWorkflowError("External GitHub writes are disabled")
+        raise ActionWorkflowError("GitHub writes are turned off. Set GITHUB_WRITE_MODE=enabled on the server to allow approved actions")
     if recommendation.status != "APPROVED":
         raise ActionWorkflowError("Recommendation must be approved before execution")
     policy = validate_policy(db, recommendation)
@@ -326,8 +337,12 @@ def execute_recommendation(db: Session, recommendation: ActionRecommendation, se
     repository = issue.repository
     payload = recommendation.recommended_payload or {}
     service = service or GitHubCliService()
-    recommendation.status = "EXECUTING"
-    recommendation.policy_decision = "ALLOWED"
+    # Claim the action in the database before calling GitHub, so that two requests cannot both send it.
+    claimed = db.query(ActionRecommendation).filter_by(id=recommendation.id, status="APPROVED").update({"status": "EXECUTING", "policy_decision": "ALLOWED"}, synchronize_session=False)
+    db.commit()
+    db.refresh(recommendation)
+    if not claimed:
+        raise ActionWorkflowError(f"This action is already {recommendation.status.lower()}")
     try:
         if recommendation.action_type == "NO_ACTION":
             result = {"status": "skipped", "reason": "No external action requested"}
@@ -355,7 +370,7 @@ def execute_recommendation(db: Session, recommendation: ActionRecommendation, se
     except (GitHubAuthenticationError, GitHubNotFoundError, GitHubServiceError, ActionWorkflowError, KeyError) as exc:
         recommendation.status = "FAILED"
         recommendation.execution_status = "FAILED"
-        recommendation.failure_reason = str(exc)
+        recommendation.failure_reason = str(exc)[:1000]
         recommendation.executed_at = datetime.now(UTC)
         log_audit_event(
             db,

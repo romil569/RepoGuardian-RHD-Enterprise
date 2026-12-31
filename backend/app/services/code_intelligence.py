@@ -22,7 +22,23 @@ LANGUAGE_BY_EXTENSION = {
     ".cpp": "C++",
     ".cc": "C++",
     ".go": "Go",
+    ".mjs": "JavaScript",
+    ".cjs": "JavaScript",
+    ".hpp": "C++",
+    ".rs": "Rust",
+    ".rb": "Ruby",
+    ".php": "PHP",
+    ".cs": "C#",
+    ".kt": "Kotlin",
+    ".swift": "Swift",
+    ".vue": "Vue",
+    ".svelte": "Svelte",
 }
+FUNCTION_RE = re.compile(
+    r"^\s*(?:export\s+)?(?:default\s+)?(?:pub(?:\([a-z]+\))?\s+)?(?:public\s+|private\s+|protected\s+|static\s+)*(?:async\s+)?(?:function\*?|func(?:\s*\([^)]*\))?|fn|def|fun)\s+([A-Za-z_][A-Za-z0-9_]*)"
+    r"|^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:<[^>]*>\s*)?(?:\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=>"
+)
+CLASS_RE = re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:pub\s+)?(?:public\s+|abstract\s+|final\s+|data\s+|sealed\s+)*(?:class|struct|interface|trait|enum)\s+([A-Za-z_][A-Za-z0-9_]*)")
 
 
 @dataclass(frozen=True)
@@ -94,14 +110,10 @@ def extract_python_symbols(repository_id: int, relative_path: str, text: str) ->
 def extract_regex_symbols(repository_id: int, relative_path: str, language: str, text: str) -> list[CodeSymbol]:
     symbols: list[CodeSymbol] = []
     for index, line in enumerate(text.splitlines(), start=1):
-        function_match = re.search(r"\b(function|func)\s+([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\([^)]*\)\s*=>", line)
-        class_match = re.search(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)", line)
-        if class_match:
+        if class_match := CLASS_RE.match(line):
             symbols.append(CodeSymbol(repository_id, relative_path, language, class_match.group(1), "class", index, index))
-        if function_match:
-            name = function_match.group(2) or function_match.group(3)
-            if name:
-                symbols.append(CodeSymbol(repository_id, relative_path, language, name, "function", index, index))
+        elif function_match := FUNCTION_RE.match(line):
+            symbols.append(CodeSymbol(repository_id, relative_path, language, function_match.group(1) or function_match.group(2), "function", index, index))
     return symbols
 
 

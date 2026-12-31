@@ -1,19 +1,16 @@
-# Model Gateway
+# Language models
 
-RHD uses a provider gateway instead of depending directly on one LLM.
+RepoGuardian works without a language model. A connected one rephrases an answer that is already complete. When no rule or example fits a question, it may also pick one analysis from a fixed list.
 
-Configured provider order defaults to:
+| Provider | Setting | State |
+| --- | --- | --- |
+| Ollama | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | Tested against a stand-in |
+| Groq | `GROQ_API_KEY`, `GROQ_MODEL` | Tested against a stand-in |
+| OpenRouter | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | Tested against a stand-in |
+| OpenAI | `OPENAI_API_KEY`, `OPENAI_MODEL` | Tested against a stand-in |
 
-`ollama,groq,openrouter,openai,deterministic`
+None was tried with the real service in this version. Model names change, so check that your provider still offers the configured one.
 
-Providers:
+They are tried in the order of `AI_PROVIDER_PRIORITY`. After repeated errors a provider is paused for a while. If all fail, you get the answer built by rules, and Settings shows the state of each provider.
 
-- Ollama: local/private option, configured with `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, and `OLLAMA_TIMEOUT_SECONDS`.
-- Groq: optional cloud provider, configured with `GROQ_API_KEY` and `GROQ_MODEL`.
-- OpenRouter: optional cloud provider, configured with `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`.
-- OpenAI: optional cloud provider, configured with `OPENAI_API_KEY` and `OPENAI_MODEL`.
-- Deterministic: always available fallback.
-
-Private repository content defaults to local/deterministic processing unless `ALLOW_EXTERNAL_MODEL_FOR_PRIVATE_REPOS=true`.
-
-The current implementation includes provider configuration, provider status, routing, telemetry rows, circuit-breaker state, deterministic fallback, and a bounded Ollama `/api/generate` adapter. Cloud provider execution is intentionally conservative until keys and explicit validation are available.
+Private repositories are sent only to Ollama, unless `ALLOW_EXTERNAL_MODEL_FOR_PRIVATE_REPOS=true`.

@@ -1,41 +1,27 @@
-$ErrorActionPreference = "Continue"
-$Root = Split-Path -Parent $PSScriptRoot
+# Starts PostgreSQL in Docker, updates its tables, then starts the API and the web app on Windows.
+param([switch]$Setup, [switch]$NoBrowser)
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "common.ps1")
+Import-EnvFile (Join-Path (Split-Path -Parent $Root) "RepoGuardian.env")
 
-function Ensure-Port-Free($Port, $Name) {
-  $rows = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
-  if ($rows) {
-    Write-Host "$Name already appears to be listening on port $Port. Leaving it untouched."
-    return $false
-  }
-  return $true
+if (!(Get-Command docker -ErrorAction SilentlyContinue)) {
+  throw "This mode needs Docker Desktop. Without it, use .\scripts\start-dev.ps1, which stores data in SQLite."
 }
+if (!$env:POSTGRES_PASSWORD) { throw "Set POSTGRES_PASSWORD first, for example in RepoGuardian.env next to this folder." }
+if (!(Test-Path $VenvPython)) { throw "The backend is not installed yet. Run: .\scripts\start-dev.ps1 -Setup" }
 
-Write-Host "Starting RepoGuardian industry-local mode"
-Write-Host "Root: $Root"
+& docker compose -f (Join-Path $Root "docker-compose.production.yml") up -d --wait postgres
+if ($LASTEXITCODE -ne 0) { throw "PostgreSQL did not start." }
+$env:DATABASE_URL = "postgresql+psycopg://repoguardian:$([uri]::EscapeDataString($env:POSTGRES_PASSWORD))@127.0.0.1:5432/repoguardian"
+$env:DATA_BACKEND = "postgresql"
+$env:QUEUE_BACKEND = "postgres"
+$env:DEPLOYMENT_MODE = "INDUSTRY_LOCAL"
+Push-Location $Backend
+try { & $VenvPython -m alembic upgrade head } finally { Pop-Location }
+if ($LASTEXITCODE -ne 0) { throw "Updating the database tables failed." }
 
-if (Get-Command docker -ErrorAction SilentlyContinue) {
-  docker compose -f "$Root\docker-compose.production.yml" up -d postgres redis
-} else {
-  Write-Host "Docker is not installed; PostgreSQL/Redis startup skipped."
-}
-
-if (Get-Command ollama -ErrorAction SilentlyContinue) {
-  try {
-    Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 http://127.0.0.1:11434/api/tags | Out-Null
-    Write-Host "Ollama API reachable."
-  } catch {
-    Write-Host "Ollama command exists, but API is not reachable. Start Ollama from Windows before live local AI validation."
-  }
-} else {
-  Write-Host "Ollama is not installed; deterministic fallback remains available."
-}
-
-if (Ensure-Port-Free 8000 "Backend") {
-  Start-Process -WindowStyle Hidden -FilePath "$Root\backend\.venv\Scripts\python.exe" -ArgumentList "-m","uvicorn","app.main:app","--host","127.0.0.1","--port","8000" -WorkingDirectory "$Root\backend"
-}
-
-if (Ensure-Port-Free 3000 "Frontend") {
-  Start-Process -WindowStyle Hidden -FilePath "npm" -ArgumentList "run","dev" -WorkingDirectory "$Root\frontend"
-}
-
-Write-Host "Industry-local start attempted. Run scripts\doctor.ps1 for current status."
+$ready = Start-RepoGuardian -Setup:$Setup
+Write-Host ""
+& (Join-Path $PSScriptRoot "doctor.ps1") -Short
+if ($ready -and !$NoBrowser) { Start-Process $WebUrl }
+if (!$ready) { exit 1 }

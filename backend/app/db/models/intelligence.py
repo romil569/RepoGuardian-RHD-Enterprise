@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
@@ -47,6 +47,12 @@ class PullRequest(Base):
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     merged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_draft: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    base_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    labels: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    # Changed files; None until they have been read from GitHub.
+    files: Mapped[list[dict[str, object]] | None] = mapped_column(JSON, nullable=True)
+    files_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     repository: Mapped["Repository"] = relationship(back_populates="pull_requests")
@@ -85,6 +91,19 @@ class Release(Base):
     repository: Mapped["Repository"] = relationship(back_populates="releases")
 
 
+class Commit(Base):
+    __tablename__ = "commits"
+    __table_args__ = (UniqueConstraint("repository_id", "sha", name="uq_commit_repository_sha"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    repository_id: Mapped[int] = mapped_column(ForeignKey("repositories.id"), index=True)
+    sha: Mapped[str] = mapped_column(String(64), index=True)
+    message: Mapped[str] = mapped_column(Text)
+    author: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    html_url: Mapped[str] = mapped_column(String(1024))
+    committed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+
+
 class RepositoryEvent(Base):
     __tablename__ = "repository_events"
 
@@ -110,6 +129,9 @@ class IndexedDocument(Base):
     source_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     text: Mapped[str] = mapped_column(Text)
     token_vector: Mapped[dict[str, float]] = mapped_column(JSON, default=dict)
+    file_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    start_line: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_line: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     indexed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -242,6 +264,9 @@ class AuditLogEvent(Base):
     safe_summary: Mapped[str] = mapped_column(Text)
     metadata_json: Mapped[dict[str, object]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    # Hash chain: each event commits to the one before it, so edits are detectable.
+    previous_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    event_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class DeploymentJob(Base):

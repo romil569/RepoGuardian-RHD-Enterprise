@@ -1,5 +1,7 @@
 # RepoGuardian RHD v4 Architecture
 
+> **Historical record.** This describes an earlier version and is kept for reference. Its status words and test results do not apply to the current code. See [RELEASE_READINESS.md](RELEASE_READINESS.md) for the current state.
+
 RepoGuardian powered by RHD is an autonomous engineering intelligence platform with evidence-grounded decisions and human-controlled execution.
 
 ## Production Shape

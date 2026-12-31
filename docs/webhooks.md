@@ -1,32 +1,12 @@
 # Webhooks
 
-Endpoint:
+`POST /api/github/webhooks` receives `issues`, `issue_comment`, `pull_request`, `pull_request_review`, `push` and `release` events. The older `/api/github/webhook` also works.
 
-- `POST /api/github/webhooks`
-- compatibility alias: `POST /api/github/webhook`
+1. Set `GITHUB_WEBHOOK_SECRET` to a long random value.
+2. In the GitHub repository settings, add a webhook with that address, the same secret and the type `application/json`.
 
-If `GITHUB_WEBHOOK_SECRET` is configured, the endpoint verifies `X-Hub-Signature-256`.
+Without a secret, webhooks are refused. `ALLOW_UNSIGNED_WEBHOOKS=true` exists for local tests and has no effect in public mode.
 
-Supported event families:
+The event's content is not used as data. It only starts a refresh, which reads the change from GitHub. Events for repositories that are not connected are accepted and ignored. Refreshes need the job runner, so they do not run on Vercel.
 
-- `issues`
-- `issue_comment`
-- `pull_request`
-- `pull_request_review`
-- `push`
-- `release`
-
-Flow:
-
-GitHub Event -> Signature Verification -> Normalize Event -> Store RepositoryEvent -> Queue Job -> RHD Processing
-
-Current job mappings:
-
-- issues -> issue investigation
-- issue comments -> issue investigation
-- pull requests -> PR risk analysis
-- pull request reviews -> PR risk analysis
-- push -> code index
-- release -> release analysis
-
-Unknown repositories are accepted but not stored until the repository is connected. This avoids creating unverified tenant records.
+This is covered by automated tests. A real delivery from GitHub was not tried.

@@ -1,19 +1,12 @@
-# Code Intelligence
+# Code analysis
 
-RHD code intelligence is read-only and never executes repository code.
+The source tree is downloaded from GitHub and read. It is never executed.
 
-Current implemented foundation:
+- **Read:** up to 600 files and 200 KB per file by default. Generated files, dependencies and build output are skipped. A reached limit is reported.
+- **Symbols:** Python through its parser. Other common languages through patterns, which can miss unusual code.
+- **Imports:** resolved to files in the repository where possible. They are the only source of the connections in the diagram and of "what depends on this change".
+- **Maintenance:** long files, `TODO` marks, modules that import each other, dependencies without an upper version limit, missing project files, and strings shaped like credentials, shown by location and never by value.
 
-- bounded source tree scan
-- language detection for Python, JavaScript, TypeScript, Java, C, C++, and Go extensions
-- ignored directories such as `.git`, `node_modules`, `vendor`, `dist`, `build`, `coverage`, and virtual environments
-- file-count, total-byte, and per-file limits
-- Python AST symbol extraction
-- lightweight regex symbol extraction for common non-Python files
-- static file features such as size, line count, functions, classes, imports, test-file flag, and comment lines
-- local graph construction for Repository -> File -> Symbol
-- cautious root-cause hypotheses that report `INSUFFICIENT_EVIDENCE` when no source relationship is found
+It does not follow calls at run time, and it is not a security scanner.
 
-`/api/platform/code/analyze` only scans directories inside configured `CODE_SCAN_ALLOWED_ROOTS`. When no roots are configured, the default local development boundary is the RepoGuardian workspace parent. This prevents arbitrary filesystem scans through the API.
-
-This is a foundation for Code-RAG, change-impact analysis, test advice, and patch advice. It is not a complete whole-program analyzer.
+`POST /api/platform/code/analyze` reads a local folder instead. It accepts only folders inside `CODE_SCAN_ALLOWED_ROOTS` and is off in public mode.

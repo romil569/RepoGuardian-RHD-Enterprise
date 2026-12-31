@@ -1,25 +1,36 @@
+"""Lines up issues, pull requests, releases and commits around a described problem."""
+
 from __future__ import annotations
 
-import re
+from collections.abc import Sequence, Set
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.db.models import IncidentInvestigation, Issue, PullRequest, Release, RepositoryEvent
+from app.db.models import Commit, IncidentInvestigation, Issue, PullRequest, Release
 from app.rag.agentic import retrieve_agentic_evidence
+from app.services.issue_analysis import GENERIC, SYNONYMS, as_utc
+from app.services.text import tokenize
 
 
-def investigate_incident(db: Session, repository_id: int, query: str, persist: bool = True) -> dict[str, object]:
+def _concepts(*values: str | None) -> set[str]:
+    return {SYNONYMS.get(token, token) for value in values for token in tokenize(value)}
+
+
+def investigate_incident(db: Session, repository_id: int, query: str, persist: bool = True, reports: Sequence[int] = ()) -> dict[str, object]:
     evidence = retrieve_agentic_evidence(db, repository_id, query, top_k=6)
-    timeline = _timeline(db, repository_id, query)
-    hypotheses = _hypotheses(query, evidence.get("evidence", []), timeline)
-    result = {
+    named = db.query(Issue).filter(Issue.repository_id == repository_id, Issue.id.in_(list(reports))).all() if reports else []
+    timeline = _timeline(db, repository_id, query, named)
+    hypotheses = _hypotheses(timeline, {row.github_issue_number for row in named})
+    result: dict[str, Any] = {
         "repository_id": repository_id,
         "query": query,
-        "status": "COMPLETED" if evidence.get("evidence") or timeline else "INSUFFICIENT_EVIDENCE",
+        "status": "COMPLETED" if evidence["evidence"] or timeline else "INSUFFICIENT_EVIDENCE",
         "timeline": timeline,
         "hypotheses": hypotheses,
-        "evidence_refs": evidence.get("evidence", []),
-        "critic": evidence.get("critic", {}),
+        "evidence_refs": evidence["evidence"],
+        "critic": evidence["critic"],
     }
     if persist:
         row = IncidentInvestigation(repository_id=repository_id, query=query, status=result["status"], hypotheses=hypotheses, timeline=timeline, evidence_refs=result["evidence_refs"])
@@ -29,39 +40,51 @@ def investigate_incident(db: Session, repository_id: int, query: str, persist: b
     return result
 
 
-def _timeline(db: Session, repository_id: int, query: str) -> list[dict[str, object]]:
-    tokens = {token for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", query.lower())}
+def _timeline(db: Session, repository_id: int, query: str, named: Sequence[Issue] = ()) -> list[dict[str, object]]:
+    """`named` are the reports the question is about. Their titles say what broke, which the question itself often does not."""
+    wanted = {term for term in _concepts(query, *(row.title for row in named)) if term not in GENERIC}
     rows: list[dict[str, object]] = []
-    for release in db.query(Release).filter_by(repository_id=repository_id).order_by(Release.published_at.desc().nullslast()).limit(8):
-        if _matches(tokens, release.tag, release.name or "", release.body or ""):
-            rows.append({"type": "release", "timestamp": str(release.published_at), "title": release.tag, "url": release.html_url})
-    for pr in db.query(PullRequest).filter_by(repository_id=repository_id).order_by(PullRequest.updated_at.desc().nullslast()).limit(12):
-        if _matches(tokens, pr.title, pr.body or ""):
-            rows.append({"type": "pull_request", "timestamp": str(pr.updated_at), "title": pr.title, "number": pr.github_pr_number, "url": pr.html_url})
-    for issue in db.query(Issue).filter_by(repository_id=repository_id).order_by(Issue.updated_at.desc().nullslast()).limit(12):
-        if _matches(tokens, issue.title, issue.body or "", " ".join(issue.labels or [])):
-            rows.append({"type": "issue", "timestamp": str(issue.updated_at), "title": issue.title, "number": issue.github_issue_number, "url": issue.html_url})
-    for event in db.query(RepositoryEvent).filter_by(repository_id=repository_id).order_by(RepositoryEvent.created_at.desc()).limit(8):
-        if _matches(tokens, event.summary, event.event_type):
-            rows.append({"type": "event", "timestamp": str(event.created_at), "title": event.summary, "event_type": event.event_type})
-    return rows[:12]
+
+    def consider(kind: str, when: datetime | None, title: str, url: str | None, texts: tuple[str | None, ...], **extra: object) -> None:
+        shared = sorted(wanted & _concepts(title, *texts))
+        if when and shared:
+            rows.append({"type": kind, "timestamp": as_utc(when).isoformat(), "title": title, "url": url, "matched_terms": shared[:6], **extra})
+
+    def recent(model: Any, column: Any, limit: int) -> Any:
+        return db.query(model).filter_by(repository_id=repository_id).order_by(column.desc().nullslast()).limit(limit)
+
+    for item in recent(Release, Release.published_at, 20):
+        consider("release", item.published_at, item.name or item.tag, item.html_url, (item.tag, item.body), tag=item.tag)
+    for item in recent(PullRequest, PullRequest.updated_at, 200):
+        consider("pull_request", item.merged_at or item.created_at or item.updated_at, item.title, item.html_url, (item.body,), number=item.github_pr_number, merged=item.merged_at is not None)
+    for item in recent(Issue, Issue.created_at, 300):
+        consider("issue", item.created_at or item.updated_at, item.title, item.html_url, (item.body, " ".join(item.labels or [])), number=item.github_issue_number)
+    for item in recent(Commit, Commit.committed_at, 200):
+        consider("commit", item.committed_at, (item.message or item.sha).splitlines()[0][:160], item.html_url, (), sha=item.sha[:7])
+    rows.sort(key=lambda row: len(row["matched_terms"]), reverse=True)
+    return sorted(rows[:15], key=lambda row: str(row["timestamp"]))
 
 
-def _matches(tokens: set[str], *values: str) -> bool:
-    haystack = " ".join(values).lower()
-    return any(token in haystack for token in tokens)
-
-
-def _hypotheses(query: str, evidence_rows: object, timeline: list[dict[str, object]]) -> list[dict[str, object]]:
-    evidence_count = len(evidence_rows) if isinstance(evidence_rows, list) else 0
-    if not evidence_count and not timeline:
-        return [{"hypothesis": "INSUFFICIENT_EVIDENCE", "confidence": "LOW", "evidence_count": 0}]
-    text = query.lower()
-    kind = "release regression" if any(term in text for term in ["after", "release", "regression"]) else "recent repository change"
+def _hypotheses(timeline: list[dict[str, object]], named: Set[int] = frozenset()) -> list[dict[str, object]]:
+    """Changes that landed in the three weeks before the first matching report."""
+    reports = [row for row in timeline if row["type"] == "issue"]
+    reports = [row for row in reports if row.get("number") in named] or reports
+    if not reports:
+        if not timeline:
+            return [{"hypothesis": "INSUFFICIENT_EVIDENCE", "confidence": "LOW", "evidence_count": 0}]
+        return [{"hypothesis": "These changes share wording with the question, but no matching issue was found. This is correlation, not proof of causation.", "confidence": "LOW", "evidence_count": len(timeline), "evidence": timeline[-5:]}]
+    first = datetime.fromisoformat(str(reports[0]["timestamp"])).astimezone(UTC)
+    changes = [row for row in timeline if row["type"] != "issue" and (row["type"] != "pull_request" or row.get("merged")) and timedelta(0) <= first - datetime.fromisoformat(str(row["timestamp"])).astimezone(UTC) <= timedelta(days=21)]
+    if not changes:
+        return [{"hypothesis": "No related change was found in the three weeks before the first report, so there is no correlation to follow up in the synced data.", "confidence": "LOW", "evidence_count": len(reports), "evidence": reports[:3]}]
+    changes.sort(key=lambda row: (len(row["matched_terms"]), str(row["timestamp"])), reverse=True)
     return [
         {
-            "hypothesis": f"The incident may correlate with a {kind}; this is correlation, not proof of causation.",
-            "confidence": "MEDIUM" if evidence_count >= 3 or len(timeline) >= 3 else "LOW",
-            "evidence_count": evidence_count + len(timeline),
+            "hypothesis": f"{str(row['type']).replace('_', ' ').capitalize()} \"{row['title']}\" landed shortly before the first report. This is correlation, not proof of causation.",
+            "confidence": "MEDIUM" if len(row["matched_terms"]) >= 2 else "LOW",
+            "evidence_count": 1 + len(reports),
+            "evidence": [row, *reports[:3]],
+            "how_to_check": "Revert or disable this change in a test environment and see whether the problem disappears.",
         }
+        for row in changes[:3]
     ]

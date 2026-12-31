@@ -47,7 +47,7 @@ def test_queue_selector_defaults_to_local_without_managed_services(monkeypatch):
 def test_agentic_rag_plans_release_and_pr_context():
     plan = plan_query("What broke after v1.2.0 in the auth PR?")
     strategies = {item.value for item in plan.strategies}
-    assert {"BM25", "DENSE", "RELEASE", "PR", "RECENT"}.issubset(strategies)
+    assert {"BM25", "TFIDF", "RELEASE", "PR", "RECENT"}.issubset(strategies)
 
 
 def test_agentic_rag_retrieves_repository_scoped_hybrid_evidence(db_session):

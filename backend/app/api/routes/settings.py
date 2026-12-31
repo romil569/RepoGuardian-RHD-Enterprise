@@ -19,6 +19,8 @@ def get_policy() -> dict[str, object]:
         "allow_comment_actions": settings.allow_comment_actions,
         "require_human_approval": settings.require_human_approval,
         "allowed_write_repository": settings.allowed_write_repository,
+        "github_write_mode": settings.github_write_mode,
+        "sync_limits": settings.sync_limits,
         "max_comment_length": settings.max_comment_length,
         "duplicate_comment_threshold": settings.duplicate_comment_threshold,
         "needs_info_comment_threshold": settings.needs_info_comment_threshold,

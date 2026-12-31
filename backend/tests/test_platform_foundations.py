@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 
 from app.platform import model_gateway
-from app.platform.model_gateway import ConfigOnlyProvider, DeterministicProvider, ModelGateway, ModelRequest, OllamaProvider
+from app.platform.model_gateway import ChatCompletionsProvider, DeterministicProvider, ModelGateway, ModelRequest, OllamaProvider
 from app.platform.queue import JobStatus, JobType, LocalJobQueue
 from app.platform.stores import LocalGraphStore
 
@@ -41,7 +41,7 @@ def test_local_graph_store_requires_verified_nodes_and_traverses_neighbors():
 def test_model_gateway_uses_deterministic_fallback_when_cloud_unconfigured():
     gateway = ModelGateway(
         providers={
-            "groq": ConfigOnlyProvider("groq", "test-model", api_key=None),
+            "groq": ChatCompletionsProvider("groq", "test-model", api_key=None),
             "deterministic": DeterministicProvider(),
         },
         priority=["groq", "deterministic"],
@@ -56,7 +56,7 @@ def test_model_gateway_uses_deterministic_fallback_when_cloud_unconfigured():
 def test_model_gateway_private_repo_skips_external_provider():
     gateway = ModelGateway(
         providers={
-            "openrouter": ConfigOnlyProvider("openrouter", "free", api_key="configured"),
+            "openrouter": ChatCompletionsProvider("openrouter", "free", api_key="configured"),
             "deterministic": DeterministicProvider(),
         },
         priority=["openrouter", "deterministic"],
@@ -66,7 +66,7 @@ def test_model_gateway_private_repo_skips_external_provider():
 
 
 def test_local_provider_requires_reachable_endpoint():
-    provider = ConfigOnlyProvider("ollama", "test-model", local_endpoint="http://127.0.0.1:9")
+    provider = OllamaProvider("ollama", "test-model", "http://127.0.0.1:9")
     assert provider.configured() is False
 
 
@@ -91,7 +91,7 @@ def test_ollama_provider_generates_with_local_api(monkeypatch):
     def fake_urlopen(request, timeout):
         calls.append((request, timeout))
         if isinstance(request, str):
-            return FakeResponse()
+            return FakeResponse({"models": [{"name": "qwen3:1.7b"}]})
         return FakeResponse({"response": "RepoGuardian local model OK", "eval_count": 5})
 
     monkeypatch.setattr(model_gateway, "urlopen", fake_urlopen)
@@ -104,3 +104,4 @@ def test_ollama_provider_generates_with_local_api(monkeypatch):
     assert response.content == "RepoGuardian local model OK"
     assert response.tokens == 5
     assert len(calls) == 2
+    assert not OllamaProvider("ollama", "not-installed:1b", "http://127.0.0.1:11434").configured()

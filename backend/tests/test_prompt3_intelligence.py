@@ -147,7 +147,9 @@ def test_health_score_feedback_and_evaluation(db_session):
     health_a = repository_health(db_session, repo.id)
     health_b = repository_health(db_session, repo.id)
     assert health_a == health_b
-    assert 0 <= health_a["overall_score"] <= 100
+    # One issue is not enough to score a repository, so no number is invented.
+    assert health_a["health_state"] == "INSUFFICIENT_DATA"
+    assert health_a["overall_score"] is None
     assert all(0 <= score <= 100 for score in health_a["dimension_scores"].values())
     assert evaluation_metrics(db_session, repo.id)["status"] == "INSUFFICIENT_LABELED_DATA"
     for index, status in enumerate(["CORRECT", "INCORRECT", "ADJUSTED"], start=1):

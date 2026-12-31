@@ -1,13 +1,13 @@
-import { V4Intelligence } from "@/components/platform/v4-intelligence";
-import { Sidebar } from "@/components/ui/sidebar";
+import type { Metadata } from "next";
+import { Suspense } from "react";
+import { PullRequestsView } from "@/components/repo/pull-requests";
 
-export default function PullRequestsPage() {
+export const metadata: Metadata = { title: "Pull requests" };
+
+export default function Page() {
   return (
-    <main className="flex min-h-screen flex-col md:flex-row">
-      <Sidebar />
-      <section className="min-w-0 flex-1 px-5 py-6 md:px-8">
-        <V4Intelligence mode="pull-requests" />
-      </section>
-    </main>
+    <Suspense>
+      <PullRequestsView />
+    </Suspense>
   );
 }
