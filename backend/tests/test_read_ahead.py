@@ -105,3 +105,16 @@ def test_pages_read_together_give_the_same_rows(monkeypatch, token):
     rows = Pages()._paginate("/x", {}, 1000, keep=lambda item: item["n"] % 2 == 0)
     assert [row["n"] for row in rows] == list(range(0, 507, 2))
     assert [row["n"] for row in Pages()._paginate("/x", {}, 250)] == list(range(250))
+
+
+def test_a_refresh_catches_up_on_older_pull_requests_slowly(db_session, monkeypatch, counting):
+    repo = analyze(db_session, monkeypatch, counting)
+    for pull in db_session.query(PullRequest).filter_by(repository_id=repo.id, state="MERGED"):
+        pull.files = None
+    db_session.commit()
+    missing = db_session.query(PullRequest).filter_by(repository_id=repo.id, state="MERGED").count()
+    assert missing > 1
+    monkeypatch.setattr(github_sync, "OLDER_PER_REFRESH", 1)
+    counting.calls.clear()
+    analyze(db_session, monkeypatch, counting)
+    assert len([path for path in counting.calls if "/files?" in path]) == 1

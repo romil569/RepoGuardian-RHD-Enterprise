@@ -125,7 +125,8 @@ function Start-RepoGuardian([switch]$Setup, [switch]$Dev) {
     Write-PortInUse "The web app" 3000
   } else {
     # The finished app opens pages at once. -Dev is slower and only for changing the code of the web app.
-    Start-Process -FilePath "npm.cmd" -ArgumentList "run", $(if ($Dev) { "dev" } else { "start" }), "--", "--hostname", "127.0.0.1" -WorkingDirectory $Frontend -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogDir "frontend.out.log") -RedirectStandardError (Join-Path $LogDir "frontend.err.log")
+    # The full path is in the command line, so that stop-dev can tell our web app from other programs.
+    Start-Process -FilePath "node.exe" -ArgumentList "`"$(Join-Path $Frontend 'next.mjs')`"", $(if ($Dev) { "dev" } else { "start" }), "--hostname", "127.0.0.1" -WorkingDirectory $Frontend -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogDir "frontend.out.log") -RedirectStandardError (Join-Path $LogDir "frontend.err.log")
   }
   $api = Wait-Url "API" "$ApiUrl/health" 60
   $web = Wait-Url "Web app" $WebUrl 90

@@ -19,6 +19,7 @@ from app.services.security_intelligence import without_secrets
 
 # Overlap between incremental syncs, so items updated during a sync are not missed.
 CURSOR_OVERLAP = timedelta(minutes=5)
+OLDER_PER_REFRESH = 20  # closed pull requests whose files were never read
 _locks: dict[int, threading.Lock] = {}
 _locks_guard = threading.Lock()
 
@@ -275,7 +276,11 @@ class RepositorySync:
         stale = [pr for pr in rows if pr.files is None or (pr.state == "OPEN" and _newer(pr.updated_at, pr.files_synced_at))]
         stale.sort(key=lambda pr: (pr.state == "OPEN", pr.merged_at is not None, _sortable(pr.updated_at)), reverse=True)
         signed_in = getattr(self.github, "signed_in", False)
-        chosen = stale[: self.limits["pr_files_signed_in" if signed_in else "pr_files"]]
+        limit = self.limits["pr_files_signed_in" if signed_in else "pr_files"]
+        if self._since("pull_requests"):
+            # A refresh reads everything open, and catches up on older ones a few at a time.
+            limit = min(limit, sum(pr.state == "OPEN" for pr in stale) + OLDER_PER_REFRESH)
+        chosen = stale[:limit]
 
         full_name = self.repo.full_name  # read here: the threads below must not touch the database
 
