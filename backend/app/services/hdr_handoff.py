@@ -1,8 +1,8 @@
 """The file that carries RHD's findings to HDR, and the result file that comes back.
 
 RHD does not need HDR: a report is complete before anything here runs, and a failure here
-is logged and shown on the Fixes page only. The app never starts HDR, because fixing code
-needs Claude Code on the person's computer. It shows the command instead.
+is logged and shown on the Fixes page only. A person starts HDR: with Connect HDR, which uses a
+local model (hdr_session.py), or with Claude Code and the command that the page shows.
 """
 
 from __future__ import annotations
@@ -30,8 +30,8 @@ from app.services.triage import IssueTriage, open_triage
 logger = logging.getLogger(__name__)
 HANDOFF_SCHEMA, RESULT_SCHEMA = "repoguardian-handoff/1", "repoguardian-hdr-result/1"
 REPORT_ONLY, REPORT_AND_FIX = "REPORT_ONLY", "REPORT_AND_FIX"
-CATEGORIES = {"FIXABLE", "NEEDS_INFO", "DUPLICATE", "ALREADY_IN_PR", "NEEDS_DECISION", "NOT_IN_CODE"}
-STATUSES = {"PLANNED", "IN_PROGRESS", "FIXED", "DOCS_FIXED", "NOT_REPRODUCED", "STOPPED"}
+CATEGORIES = {"FIXABLE", "NEEDS_INFO", "DUPLICATE", "ALREADY_IN_PR", "NEEDS_DECISION", "NOT_IN_CODE", "NOT_READ"}
+STATUSES = {"PLANNED", "IN_PROGRESS", "FIXED", "DOCS_FIXED", "NOT_REPRODUCED", "STOPPED", "UNDONE"}
 STAGES = {"PLANNED", "WORKING", "DONE"}
 PROJECT = Path(__file__).resolve().parents[3]
 MAX_TEXT, MAX_RESULT_BYTES = 6000, 20_000_000
@@ -48,9 +48,56 @@ def available() -> bool:
     return (PROJECT / "hdr-skill").is_dir() and not settings.public_analysis_mode and not settings.is_managed_cloud
 
 
+def work_root() -> Path:
+    return (Path(settings.hdr_work_dir).expanduser() if settings.hdr_work_dir.strip() else PROJECT / "hdr-work").resolve()
+
+
 def _root(repository_id: int) -> Path:
-    base = Path(settings.hdr_work_dir).expanduser() if settings.hdr_work_dir.strip() else PROJECT / "hdr-work"
-    return base.resolve() / f"repository-{repository_id}"
+    return work_root() / f"repository-{repository_id}"
+
+
+def _latest(repository_id: int) -> Path | None:
+    root = _root(repository_id)
+    folders = sorted((path for path in root.iterdir() if path.is_dir() and FOLDER.fullmatch(path.name)), key=lambda path: path.name) if root.is_dir() else []
+    return folders[-1] if folders else None
+
+
+def ready_folder(db: Session, repo: Repository) -> Path:
+    """The folder of the last handoff, or of a new one when that is missing, damaged or older than the report."""
+    folder = _latest(repo.id)
+    if folder:
+        try:
+            handoff = _read(folder / "handoff.json", "The handoff file", HANDOFF_SCHEMA)
+            made = datetime.fromisoformat(str(handoff.get("created_at")))
+            synced = repo.last_synced_at
+            if synced and synced.tzinfo is None:
+                synced = synced.replace(tzinfo=UTC)
+            if handoff.get("checksum") == checksum(handoff) and (not synced or made >= synced):
+                return folder
+        except (HandoffError, ValueError):
+            pass
+    return _root(repo.id) / create_handoff(db, repo)
+
+
+def read_choice(repository_id: int) -> dict[str, Any]:
+    """The clone and model the person used last."""
+    try:
+        value = json.loads((_root(repository_id) / "choice.json").read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_choice(repository_id: int, choice: dict[str, Any]) -> None:
+    root = _root(repository_id)
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "choice.json").write_text(json.dumps(choice, indent=1), encoding="utf-8")
+
+
+def report_text(repository_id: int) -> str | None:
+    folder = _latest(repository_id)
+    path = folder / "hdr-report.md" if folder else None
+    return path.read_text(encoding="utf-8")[:MAX_RESULT_BYTES] if path and path.is_file() else None
 
 
 def checksum(value: dict[str, Any]) -> str:
@@ -268,13 +315,9 @@ def command_for(folder: Path) -> str:
 def overview(db: Session, repo: Repository) -> dict[str, Any]:
     """Everything the Fixes page shows. Problems with a file are part of the answer, not a failed request."""
     result: dict[str, Any] = {"available": available(), "mode": get_mode(db, repo.id), "analyzed": bool(repo.last_synced_at), "handoff": None, "result": None, "problem": None, "findings": [], "command": None, "clone_command": None, "report_path": None}
-    root = _root(repo.id)
-    if not result["available"] or not root.is_dir():
+    folder = _latest(repo.id) if result["available"] else None
+    if not folder:
         return result
-    folders = sorted((path for path in root.iterdir() if path.is_dir() and FOLDER.fullmatch(path.name)), key=lambda path: path.name)
-    if not folders:
-        return result
-    folder = folders[-1]
     try:
         handoff = _read(folder / "handoff.json", "The handoff file", HANDOFF_SCHEMA)
         if handoff.get("checksum") != checksum(handoff):

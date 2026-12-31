@@ -396,3 +396,31 @@ def test_a_credential_is_never_committed(box: Box) -> None:
 def test_no_step_reaches_github() -> None:
     source = HDR.read_text(encoding="utf-8")
     assert '"push"' not in source and "urllib" not in source and '"gh"' not in source
+
+
+def test_undo_needs_the_persons_line_and_redo_gives_the_same_commit(box: Box) -> None:
+    docs_ready(box)
+    assert box.say("HDR UNDO ISSUE-3")["decision"] == "block"  # nothing is committed yet
+    box.say("HDR COMMIT ISSUE-3")
+    box.run("commit", "ISSUE-3")
+    commit = box.result("ISSUE-3")["commit"]
+    assert "not approved" in box.run("undo", "ISSUE-3", ok=False)
+    box.say("HDR UNDO ISSUE-3")
+    box.run("undo", "ISSUE-3")
+    assert box.untouched() and box.head() == box.handoff["commit"] and box.result("ISSUE-3")["status"] == "UNDONE"
+    assert "It halves numbers" in (box.folder / "undone-issue-3.patch").read_text()
+    assert "not approved" in box.run("redo", "ISSUE-3", ok=False)
+    box.say("HDR REDO ISSUE-3")
+    box.run("redo", "ISSUE-3")
+    assert box.git("rev-parse", "hdr/issue-3").strip() == commit and box.result("ISSUE-3")["status"] == "DOCS_FIXED"
+
+
+def test_undo_leaves_a_branch_with_newer_work_alone(box: Box) -> None:
+    docs_ready(box)
+    box.say("HDR COMMIT ISSUE-3")
+    box.run("commit", "ISSUE-3")
+    box.git("switch", "-q", "hdr/issue-3")
+    box.file("mine.txt", "x")
+    box.commit()
+    box.say("HDR UNDO ISSUE-3")
+    assert "leaves it alone" in box.run("undo", "ISSUE-3", ok=False) and (box.clone / "mine.txt").exists()

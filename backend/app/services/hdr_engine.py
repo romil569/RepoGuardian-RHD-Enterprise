@@ -27,6 +27,9 @@ EXPLORE_STEPS, TEST_TRIES, FIX_REPLIES = 6, 3, 6
 FINDING_SECONDS = 20 * 60
 CATEGORIES = ["FIXABLE", "NEEDS_INFO", "DUPLICATE", "NEEDS_DECISION", "NOT_IN_CODE"]
 
+# Which findings a small model reads first: those that a small change is most likely to fix.
+ORDER = {"BUG": 1, "REGRESSION": 1, "DOCUMENTATION": 2, "PERFORMANCE": 3, "DEPENDENCY": 4, "FEATURE_REQUEST": 7, "QUESTION": 8}
+
 
 class EngineError(Exception):
     """A clear reason to stop, shown to the person."""
@@ -34,6 +37,10 @@ class EngineError(Exception):
 
 class Stopped(EngineError):
     """The person pressed Stop, or the time limit was reached."""
+
+
+class Lost(EngineError):
+    """Ollama stopped answering."""
 
 
 class Model(Protocol):
@@ -82,7 +89,7 @@ class OllamaModel:
         except HTTPError as exc:
             raise EngineError(f"The model {self.model} is not installed in Ollama." if exc.code == 404 else f"Ollama answered with status {exc.code}.") from None
         except (OSError, URLError, ValueError) as exc:
-            raise EngineError(f"The connection to Ollama was lost ({type(exc).__name__}). Start Ollama and try again. Your work is kept.") from None
+            raise Lost(f"The connection to Ollama was lost ({type(exc).__name__}). Start Ollama and try again. Your work is kept.") from None
         self.stats["calls"] += 1
         self.stats["prompt_tokens"] += last.get("prompt_eval_count") or 0
         self.stats["tokens"] += last.get("eval_count") or 0
@@ -129,6 +136,8 @@ class Engine:
         self.emit = emit or (lambda kind, data: None)
         self.stopping = threading.Event()
         self.deadline = float("inf")
+        self.lost = False
+        self.stop_file = self.folder / "stop-now"
         self.session = f"app-{self.folder.name}"
         self.handoff = HDR.read(self.handoff_path, "The handoff file")
         self.space = Workspace(self.clone)
@@ -167,6 +176,12 @@ class Engine:
     def stop(self) -> None:
         """Can be called from another thread. The current reply is cut off."""
         self.stopping.set()
+        self.stop_file.touch()  # hdr.py ends a running test when it sees this file
+
+    def resume(self) -> None:
+        self.stopping.clear()
+        self.stop_file.unlink(missing_ok=True)
+        self.lost = False
 
     def drop(self, name: str, reason: str, not_reproduced: bool = False) -> None:
         self.must("stop", name, "--reason", reason, *(["--not-reproduced"] if not_reproduced else []))
@@ -202,21 +217,52 @@ class Engine:
     def scan(self) -> list[dict[str, Any]]:
         return list(HDR.read(self.folder / "state.json", "HDR's state").get("scan") or [])
 
-    def plan(self) -> dict[str, Any]:
-        """Sorts every finding, then stops. Nothing in the clone changes."""
-        rows, findings = [], [*self.handoff["findings"], *self.scan()]
-        for item in findings:
+    def plan(self, limit: int | None = None) -> dict[str, Any]:
+        """Sorts the findings, then stops. Nothing in the clone changes.
+
+        With a limit, the model reads only that many. The others stay "not read yet", and the next
+        call for the same commit goes on with them."""
+        findings = [*self.handoff["findings"], *self.scan()]
+        rows = self._read_before() if limit else {}
+        left = [item for item in findings if item["id"] not in rows]
+        left.sort(key=lambda item: 0 if self._known(item) else 2 if item.get("source") == "HDR" else ORDER.get(str(item.get("type")), 5))
+        free = sum(self._known(item) is not None for item in left)
+        chosen = left[: free + limit] if limit else left
+        for number, item in enumerate(chosen):
             self.deadline = time.monotonic() + self.finding_seconds
-            self.emit("sorting", {"id": item["id"]})
-            rows.append({"id": item["id"], **self._sort(item, findings)})
+            self.emit("sorting", {"id": item["id"], "title": str(item.get("title"))[:200], "done": number, "total": len(chosen)})
+            try:
+                rows[item["id"]] = {"id": item["id"], **self._sort(item, findings)}
+            except Lost:
+                raise
+            except EngineError as exc:
+                if limit is None:
+                    raise
+                if self.stopping.is_set():
+                    break
+                rows[item["id"]] = {"id": item["id"], "category": "NOT_READ", "reason": f"HDR could not read this one. {exc}"[:500]}
+        for item in findings:
+            rows.setdefault(item["id"], {"id": item["id"], "category": "NOT_READ", "reason": "HDR read other findings first. It can read this one next."})
         has_tests = any(is_test(name) and name.endswith(".py") for name in self.space.names)
         env = {"PYTHONPATH": "src"} if (self.clone / "src").is_dir() else {}
-        draft = {"test_command": ["python", "-m", "pytest"] if has_tests else None, "test_env": env, "findings": rows}
+        draft = {"test_command": ["python", "-m", "pytest"] if has_tests else None, "test_env": env, "commit": self._head(), "findings": [rows[item["id"]] for item in findings]}
         HDR.write(self.folder / "draft-plan.json", draft)
         self.must("plan")
         return HDR.read(self.folder / "plan.json", "The plan")
 
-    def _sort(self, item: dict[str, Any], findings: list[dict[str, Any]]) -> dict[str, Any]:
+    def _head(self) -> str:
+        return str(HDR.read(self.folder / "state.json", "HDR's state").get("head"))
+
+    def _read_before(self) -> dict[str, dict[str, Any]]:
+        path = self.folder / "draft-plan.json"
+        draft = HDR.read(path, "draft-plan.json") if path.exists() else {}
+        if draft.get("commit") != self._head():
+            return {}
+        known = {item["id"] for item in [*self.handoff["findings"], *self.scan()]}
+        return {row["id"]: row for row in draft.get("findings") or [] if row.get("category") != "NOT_READ" and row["id"] in known}
+
+    def _known(self, item: dict[str, Any]) -> dict[str, Any] | None:
+        """Decisions that need no model."""
         if HDR.is_security(item):
             return {"category": "NEEDS_DECISION", "reason": "Security findings need a person's decision."}
         pulls = [pull for pull in self.handoff.get("open_pull_requests") or [] if item.get("number") and item["number"] in (pull.get("mentions_issues") or [])]
@@ -224,6 +270,11 @@ class Engine:
             return {"category": "ALREADY_IN_PR", "pull_request": pulls[0]["number"], "reason": f"Open pull request {pulls[0]['number']} mentions this issue."}
         if module_of(item):  # the file check already proved the place, so there is nothing to guess
             return {"category": "FIXABLE", "reason": f"{item['title']}. {item['proof']}"[:500], "file": item["file"], "line": item["line"], "proof": item["proof"], "change": "Make the file load again."}
+        return None
+
+    def _sort(self, item: dict[str, Any], findings: list[dict[str, Any]]) -> dict[str, Any]:
+        if known := self._known(item):
+            return known
         others = "\n".join(f"{other['id']}: {HDR.clean(other.get('title'), 120)}" for other in findings if other["id"] != item["id"])
         messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": f"{self._describe(item)}\n\nFiles in the repository:\n{self._files()}\n\n{self._likely(item)}\n\nOther findings:\n{others[:2500] or 'none'}\n\nFind the exact line that causes this. You can look at more code. action is read (value is a file path), search (value is text to find) or done (value is empty) when you know the cause."}]
         seen: set[str] = set()
@@ -324,6 +375,7 @@ cause: one or two sentences. file and line: where the cause is. proof: the wrong
                 return {"id": name, "status": "NOT_REPRODUCED"}
             return self._write_fix(item, entry, before)
         except (EngineError, ToolError) as exc:
+            self.lost = isinstance(exc, Lost)
             self.drop(name, str(exc))
             return {"id": name, "status": "STOPPED", "reason": str(exc)}
         except BaseException:
@@ -345,9 +397,10 @@ cause: one or two sentences. file and line: where the cause is. proof: the wrong
         path = f"{folder}/test_{re.sub(r'[^a-z0-9]+', '_', name.lower())}_{Path(entry['file']).stem}.py".removeprefix("./")
         if module := module_of(item):
             self.space.add_test(path, f"def test_{module.replace('.', '_')}_can_be_imported():\n    import {module}  # noqa: F401\n")
+            self.emit("test", {"id": name, "test": path, "code": self.space.text(path)})
             ok, out = self.step("reproduce", name, "--", "python", "-m", "pytest", path)
             if ok:
-                self.emit("reproduced", {"id": name, "test": path})
+                self.emit("reproduced", {"id": name, "test": path, "output": out})
                 return out
             self.space.undo(tests=True)
         messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": f"""{self._brief(item, entry)}
@@ -364,12 +417,13 @@ Write one new pytest file that shows this bug. It must FAIL with the code as it 
             try:
                 self.space.undo(tests=True)
                 self.space.add_test(path, fence(answer["test_code"]))
+                self.emit("test", {"id": name, "test": path, "code": self.space.text(path)})
                 ok, out = self.step("reproduce", name, "--", "python", "-m", "pytest", path)
                 problem = ""
                 if ok:
                     judged = self.ask([*messages, {"role": "assistant", "content": json.dumps(answer)}, {"role": "user", "content": f"The test fails now:\n{out[-2500:]}\n\nDoes it fail because of the reported bug, and would it pass after the right fix? right_reason is false if the test itself is wrong, for example a wrong import, a wrong call or a wrong expected value."}], JUDGE)
                     if judged["right_reason"] is True:
-                        self.emit("reproduced", {"id": name, "test": path})
+                        self.emit("reproduced", {"id": name, "test": path, "output": out})
                         return out
                     problem = f"You found a problem with the test: {judged['why']}"
             except ToolError as exc:
@@ -396,15 +450,21 @@ Fix the cause with the smallest change.
 - A broken import usually has a wrong name. Point it at the right file. Do not remove an import that the code still uses.
 - Do not change tests or configuration.
 - commit_message: one line. risk: what could still go wrong, one sentence."""}]
+        checked = 1
         for _ in range(FIX_REPLIES):
+            self.emit("fixing", {"id": name, "attempt": checked})
             answer = self.ask(messages, FIX)
             try:
                 self._apply(answer, docs=False)
+                self.emit("changed", {"id": name, "attempt": checked, "diff": self.space.diff(), "cause": str(answer["cause"])[:1500]})
                 ok, out = self.step("finish", name, "--message", one_line(answer["commit_message"], entry))
             except ToolError as exc:
                 ok, out = False, f"The edit was not made. {exc}"
             if ok:
                 return self._waiting(name, answer, out)
+            if re.search(r"Attempt \d of", out):
+                self.emit("failed", {"id": name, "attempt": checked, "output": out})
+                checked += 1
             self.space.undo()
             if f"Attempt {HDR.MAX_ATTEMPTS} of" in out:
                 raise EngineError(f"{HDR.MAX_ATTEMPTS} attempts failed. The last result: {out[-600:]}")
@@ -450,7 +510,7 @@ Correct only the documentation, so that it matches the code. Check the right val
         words[name] = {"cause": cause, "risk": str(answer["risk"]).strip() or "Not stated by the model.", "pr_title": title, "pr_body": f"{cause}\n\nMade with HDR and a local AI model. Read the diff before you publish it."}
         HDR.write(path, words)
         self.emit("waiting", {"id": name})
-        return {"id": name, "status": "WAITING", "diff": out}
+        return {"id": name, "status": "WAITING", "diff": out, **words[name]}
 
 
 def module_of(item: dict[str, Any]) -> str | None:

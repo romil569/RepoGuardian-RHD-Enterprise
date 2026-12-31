@@ -27,6 +27,7 @@ from app.api.routes.workspace_v5 import router as workspace_v5_router
 from app.core.config import settings
 from app.db.session import initialize_database
 from app.github.client import GitHubServiceError
+from app.services import hdr_session
 from app.services.github_sync import SyncInProgressError
 from app.services.job_runner import runner
 from app.services.rate_limit import check_rate_limit
@@ -57,6 +58,7 @@ async def lifespan(app: FastAPI):
     if settings.runs_background_jobs:
         runner.start()
     yield
+    await asyncio.to_thread(hdr_session.close_session)  # leaves the clone as it was
     if settings.runs_background_jobs:
         await asyncio.to_thread(runner.stop)
     if not settings.is_serverless:

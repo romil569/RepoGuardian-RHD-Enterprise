@@ -85,6 +85,8 @@ Run `HDR plan "<handoff>"`. Correct what it rejects. Then show the person the pl
 6. Show the person the whole diff, the test result and the line `HDR COMMIT <ID>`, and **end your turn**. Every fix needs its own yes.
 7. After the person sends that line: `HDR commit "<handoff>" <ID>`. If they want a change, edit and run `finish` again. If they do not want the fix, run `HDR stop`.
 
+To take a commit back, the person sends `HDR UNDO <ID>`, then you run `HDR undo "<handoff>" <ID>`. The change is kept. `HDR REDO <ID>` and `HDR redo` put the same commit back.
+
 For documentation, run `start`, make the edit, then `HDR finish-docs "<handoff>" <ID> --message "..."`. Steps 6 and 7 are the same.
 
 If the bug cannot be reproduced: `HDR stop "<handoff>" <ID> --not-reproduced --reason "..."`. After three failed attempts: `HDR stop "<handoff>" <ID> --reason "..."` with what you tried. Then go on with the next approved finding.

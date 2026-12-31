@@ -26,6 +26,7 @@ PLUGIN = HERE.parent
 ACTIVATE = re.compile(r"^\s*/hdr:fix\s+(.+?)\s*$", re.S)
 APPROVE = re.compile(r"^HDR APPROVE((?:[ ,]+[A-Z]+-[A-Za-z0-9]+)+)$", re.I)
 COMMIT = re.compile(r"^HDR COMMIT[ ]+([A-Z]+-[A-Za-z0-9]+)$", re.I)
+UNDO = re.compile(r"^HDR (UNDO|REDO)[ ]+([A-Z]+-[A-Za-z0-9]+)$", re.I)
 TESTS = re.compile(r"^HDR RUN TESTS$", re.I)
 READ_TOOLS = {"Read": "file_path", "Grep": "path", "Glob": "path", "LS": "path"}
 EDIT_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
@@ -95,7 +96,7 @@ def on_prompt(event: dict) -> None:
     if not where:
         return None
     lines = [line.strip() for line in prompt.splitlines() if line.strip()]
-    if not lines or not all(APPROVE.match(line) or TESTS.match(line) or COMMIT.match(line) for line in lines):
+    if not lines or not all(APPROVE.match(line) or TESTS.match(line) or COMMIT.match(line) or UNDO.match(line) for line in lines):
         return None
     folder = Path(where)
     guard, plan = load(folder / "guard.json"), load(folder / "plan.json")
@@ -105,6 +106,8 @@ def on_prompt(event: dict) -> None:
         return block_prompt("There is no plan yet, so nothing can be approved.")
     if any(COMMIT.match(line) for line in lines):
         return approve_commit(folder, guard, plan, lines)
+    if any(UNDO.match(line) for line in lines):
+        return approve_undo(folder, guard, lines)
     allowed = {item["id"].upper(): item["id"] for item in plan["findings"] if item["category"] in {"FIXABLE", "NEEDS_DECISION"}}
     chosen = [name.upper() for line in lines if (found := APPROVE.match(line)) for name in re.split(r"[ ,]+", found.group(1).strip(" ,"))]
     if unknown := [name for name in chosen if name not in allowed]:
@@ -130,6 +133,18 @@ def approve_commit(folder: Path, guard: dict, plan: dict, lines: list[str]) -> N
     guard["commits"] = {active: waiting["print"]}
     save(folder / "guard.json", guard)
     return note(f"HDR guard recorded the person's approval to commit the change for {active} that was shown.")
+
+
+def approve_undo(folder: Path, guard: dict, lines: list[str]) -> None:
+    """Records a yes to take back, or put back, exactly one commit that HDR made."""
+    kind, name = UNDO.match(lines[0]).groups()
+    work = (load(folder / "state.json").get("work") or {})
+    found = next((key for key in work if key.upper() == name.upper() and work[key].get("commit")), None)
+    if len(lines) != 1 or not found:
+        return block_prompt(f"Nothing was approved. HDR made no commit for {name}. Send one line: HDR {kind.upper()} <ID>")
+    guard[kind.lower()] = {found: work[found]["commit"]}
+    save(folder / "guard.json", guard)
+    return note(f"HDR guard recorded the person's approval to {kind.lower()} the commit for {found}.")
 
 
 def refuse(text: str) -> None:

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.db import models
 from app.db.models import AuditLogEvent, Commit, ConversationMessage, Investigation, Issue, PublicSession, PullRequest, Release, Repository, RHDAgentRun, RHDAgentRunStep
 from app.services.hdr_handoff import remove_files
+from app.services.hdr_session import close_session
 from app.services.issue_analysis import as_utc
 
 
@@ -58,5 +59,6 @@ def delete_repository(db: Session, repo: Repository) -> None:
         if "repository_id" in table.c and table.name != AuditLogEvent.__tablename__:
             db.execute(delete(table).where(table.c.repository_id == repository_id))
     db.execute(delete(Repository).where(Repository.id == repository_id))
+    close_session(repository_id)
     remove_files(repository_id)
     db.expire_all()

@@ -10,6 +10,8 @@
     hdr.py finish-docs HANDOFF ID --message M
     hdr.py commit HANDOFF ID                commits exactly the change that the person approved
     hdr.py stop HANDOFF ID --reason R [--not-reproduced]
+    hdr.py undo HANDOFF ID                  takes back a commit made by HDR; the change is kept
+    hdr.py redo HANDOFF ID                  puts the same commit back
     hdr.py report HANDOFF                   writes hdr-report.md from the recorded results
 
 There is no command that pushes, opens a pull request or writes to GitHub.
@@ -23,15 +25,17 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 HANDOFF, PLAN, RESULT = "repoguardian-handoff/1", "repoguardian-hdr-plan/1", "repoguardian-hdr-result/1"
-CATEGORIES = {"FIXABLE": "Can be fixed here", "NEEDS_INFO": "Needs information", "DUPLICATE": "Duplicate", "ALREADY_IN_PR": "Already in a pull request", "NEEDS_DECISION": "Needs your decision", "NOT_IN_CODE": "Not in this code"}
-STATUSES = {"PLANNED": "Not started", "IN_PROGRESS": "Not finished", "FIXED": "Fixed locally, with a test", "DOCS_FIXED": "Docs changed locally, see the diff", "NOT_REPRODUCED": "Could not be reproduced", "STOPPED": "Stopped without a fix"}
+CATEGORIES = {"FIXABLE": "Can be fixed here", "NEEDS_INFO": "Needs information", "DUPLICATE": "Duplicate", "ALREADY_IN_PR": "Already in a pull request", "NEEDS_DECISION": "Needs your decision", "NOT_IN_CODE": "Not in this code", "NOT_READ": "Not read yet"}
+STATUSES = {"PLANNED": "Not started", "IN_PROGRESS": "Not finished", "FIXED": "Fixed locally, with a test", "DOCS_FIXED": "Docs changed locally, see the diff", "NOT_REPRODUCED": "Could not be reproduced", "STOPPED": "Stopped without a fix", "UNDONE": "Undone, the change is kept"}
 MAX_BYTES, MAX_ATTEMPTS, TEST_SECONDS = 20_000_000, 3, 900
 DOC = re.compile(r"\.(?:md|mdx|rst|txt|adoc)$|(?:^|/)(?:LICENSE|CHANGELOG|README)[^/]*$", re.I)
 NOT_DOC = re.compile(r"(?:^|/)(?:requirements|constraints)[^/]*\.txt$|(?:^|/)CMakeLists\.txt$", re.I)
@@ -164,6 +168,25 @@ class Run:
             "updated_at": datetime.now(timezone.utc).isoformat(), "clone": {"commit": self.state.get("head"), "changed_since_report": self.state.get("drift")}, "warnings": self.state.get("warnings") or [], "findings": rows})
 
     # tests
+    def run_tests(self, words: list[str], env: dict) -> tuple[int, str]:
+        """Runs until the tests end, the time is up, or the person presses Stop (a file called stop-now)."""
+        flag, started = self.folder / "stop-now", time.monotonic()
+        group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+        with tempfile.TemporaryFile() as out:
+            process = subprocess.Popen(words, cwd=self.clone, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **group)
+            try:
+                while process.poll() is None:
+                    if flag.exists():
+                        raise Stop("You stopped it while the tests ran.")
+                    if time.monotonic() - started > TEST_SECONDS:
+                        return -1, f"stopped after {TEST_SECONDS} seconds"
+                    time.sleep(0.1)
+            finally:
+                if process.poll() is None:
+                    end_tree(process)
+            out.seek(0)
+            return process.returncode, out.read().decode("utf-8", "replace")
+
     def test(self, command: list[str]) -> dict:
         if not self.guard.get("tests"):
             raise Stop(f"Running this repository's code is not allowed yet. The person allows `{' '.join(self.plan.get('test_command') or [])}` by sending: HDR RUN TESTS")
@@ -176,13 +199,21 @@ class Run:
         env = {key: value for key, value in os.environ.items() if not SECRET_ENV.search(key)} | {"PYTHONDONTWRITEBYTECODE": "1", "CI": "1"}
         env |= self.plan.get("test_env") or {}
         before, started = self.changed("HEAD"), time.monotonic()
-        try:
-            done = subprocess.run([program, *command[1:]], cwd=self.clone, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TEST_SECONDS, stdin=subprocess.DEVNULL)
-            code, output = done.returncode, done.stdout + "\n" + done.stderr
-        except subprocess.TimeoutExpired:
-            code, output = -1, f"stopped after {TEST_SECONDS} seconds"
+        code, output = self.run_tests([program, *command[1:]], env)
         failing = sorted(set(re.findall(r"^(?:FAILED|ERROR) (\S+)|^--- FAIL: (\S+)|^(?:FAIL|ERROR): (.+)$", output, re.M)))
         return {"command": " ".join(command), "exit_code": code, "seconds": round(time.monotonic() - started, 1), "failing": ["".join(group) for group in failing][:200], "summary": clean(next((line.strip("= ") for line in reversed(output.splitlines()) if re.search(r"\d+ (?:passed|failed|error)|^ok\b|^FAIL|Tests:", line)), ""), 200), "tail": clean(output[-3000:], 3000), "left_files": sorted(set(self.changed("HEAD")) - set(before))}
+
+
+def end_tree(process: subprocess.Popen) -> None:
+    """Ends the test run and the programs it started."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.wait()
 
 
 def same_repository(url: str, full_name: str) -> bool:
@@ -270,7 +301,7 @@ def cmd_check(run: Run, args: argparse.Namespace) -> None:
         warnings.append(f"The report did not read everything: {', '.join(map(str, limits))}.")
     if any(pull.get("files") is None for pull in run.handoff.get("open_pull_requests") or []):
         warnings.append("The changed files of some open pull requests were not read, so a fix that already exists in one of them can be missed.")
-    work = {key: item for key, item in (run.state.get("work") or {}).items() if item.get("status") in {"FIXED", "DOCS_FIXED"}}
+    work = {key: item for key, item in (run.state.get("work") or {}).items() if item.get("status") in {"FIXED", "DOCS_FIXED", "UNDONE"}}
     run.state = {"head": head, "branch": branch, "drift": drift, "warnings": warnings, "scan": scan(run), "active": None, "work": work, "baseline": None}
     run.save_state()
     print(f"Repository: {repo['full_name']}\nClone: {run.clone}\nCommit: {head[:7]} on {branch}\nUncommitted changes: none")
@@ -562,6 +593,45 @@ def cmd_stop(run: Run, args: argparse.Namespace) -> None:
     print(f"{entry['id']} was stopped. The clone is back on {run.state['branch']}.")
 
 
+def undoable(run: Run, name: str, kind: str, status: set[str]) -> tuple[dict, dict]:
+    entry = run.item(name)
+    work = (run.state.get("work") or {}).get(entry["id"]) or {}
+    if run.state.get("active"):
+        raise Stop(f"{run.state['active']} is still open. Commit or stop it first.")
+    if work.get("status") not in status:
+        raise Stop(f"{entry['id']} has no commit to {kind}.")
+    if (run.guard.get(kind) or {}).get(entry["id"]) != work["commit"]:
+        raise Stop(f"This is not approved. The person sends: HDR {kind.upper()} {entry['id']}")
+    return entry, work
+
+
+def cmd_undo(run: Run, args: argparse.Namespace) -> None:
+    """Only the local branch that HDR made goes away. The commit stays reachable, so redo gives back exactly the same."""
+    entry, work = undoable(run, args.id, "undo", {"FIXED", "DOCS_FIXED"})
+    branch, commit = work["branch"], work["commit"]
+    if run.git("rev-parse", "--verify", "-q", f"refs/heads/{branch}", ok=(0, 1)).strip() != commit:
+        raise Stop(f"{branch} is gone or has newer commits than HDR's. HDR leaves it alone.")
+    patch = run.folder / f"undone-{entry['id'].lower()}.patch"
+    write(patch, run.git("show", "--format=", "--binary", "--no-ext-diff", commit))
+    run.git("update-ref", f"refs/hdr/undone/{entry['id'].lower()}", commit)
+    run.git("branch", "-D", branch)  # git refuses this when the branch is open somewhere
+    work.update(was=work["status"], status="UNDONE", note=f"Undone by you. The change is saved as {patch.name}.")
+    run.save_state()
+    run.save_result("WORKING")
+    print(f"{entry['id']}: took back commit {commit[:7]}. The change is saved to {patch}.")
+
+
+def cmd_redo(run: Run, args: argparse.Namespace) -> None:
+    entry, work = undoable(run, args.id, "redo", {"UNDONE"})
+    if run.git("rev-parse", "--verify", "-q", f"refs/heads/{work['branch']}", ok=(0, 1)).strip():
+        raise Stop(f"There is already a branch called {work['branch']}. Nothing was changed.")
+    run.git("branch", work["branch"], work["commit"])
+    work.update(status=work.pop("was"), note=None)
+    run.save_state()
+    run.save_result("WORKING")
+    print(f"{entry['id']}: commit {work['commit'][:7]} is back on {work['branch']}.")
+
+
 def cmd_report(run: Run, args: argparse.Namespace) -> None:
     if not run.plan:
         raise Stop("There is no plan yet.")
@@ -612,7 +682,7 @@ def main() -> int:
         argv, command = argv[: argv.index("--")], argv[argv.index("--") + 1 :]
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="step", required=True)
-    for name in ("check", "show", "plan", "start", "reproduce", "finish", "finish-docs", "commit", "stop", "report"):
+    for name in ("check", "show", "plan", "start", "reproduce", "finish", "finish-docs", "commit", "stop", "undo", "redo", "report"):
         sub = commands.add_parser(name)
         sub.add_argument("handoff")
         if name not in {"check", "plan", "report"}:

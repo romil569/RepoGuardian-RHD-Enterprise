@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import difflib
 import importlib.util
 import re
 import subprocess
@@ -190,6 +191,15 @@ class Workspace:
         if result == text:
             raise ToolError("The edit changes nothing.")
         self.write(relative, result)
+
+    def diff(self) -> str:
+        """What this object changed so far, without the new test."""
+        parts = []
+        for name, old in self.before.items():
+            if not is_test(name) and (self.clone / name).is_file():
+                before, after = ((old or b"").decode("utf-8", "replace").splitlines(), self.text(name).splitlines())
+                parts.append("\n".join(difflib.unified_diff(before, after, f"a/{name}", f"b/{name}", lineterm="")))
+        return HDR.clean("\n".join(parts), 20_000)
 
     def undo(self, tests: bool = False) -> None:
         """Puts back what this object changed. With tests=False the new test stays."""
