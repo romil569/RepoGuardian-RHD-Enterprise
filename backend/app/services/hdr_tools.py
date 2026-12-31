@@ -81,6 +81,49 @@ def undefined(source: str) -> set[str]:
     return {item.get_name() for table in tables for item in table.get_symbols() if item.is_referenced() and (table is top or item.is_global()) and item.get_name() not in known}
 
 
+def loosened(before: str, after: str) -> str | None:
+    """A check that a change takes away. Every test can still pass then, so tests alone do not show it."""
+    def functions(source: str) -> dict[str, ast.AST]:
+        found: dict[str, ast.AST] = {}
+
+        def visit(node: ast.AST, inside: str) -> None:
+            for child in ast.iter_child_nodes(node):
+                name = inside
+                if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                    name = f"{inside}.{child.name}".strip(".")
+                    if not isinstance(child, ast.ClassDef):
+                        found[name] = child
+                visit(child, name)
+        visit(ast.parse(source), "")
+        return found
+
+    def count(node: ast.AST, kind: type | tuple[type, ...]) -> int:
+        return sum(isinstance(part, kind) for part in ast.walk(node))
+
+    def decides(node: ast.AST) -> list[ast.expr]:
+        return [part.value for part in ast.walk(node) if isinstance(part, ast.Return) and part.value is not None]
+
+    def always(value: ast.expr) -> bool:
+        return isinstance(value, ast.Constant) and isinstance(value.value, bool)
+
+    now = functions(after)
+    for name, old in functions(before).items():
+        new = now.get(name)
+        if new is None or ast.dump(old) == ast.dump(new):
+            continue
+        if count(new, ast.Raise) < count(old, ast.Raise):
+            return f"{name}() no longer raises an error that it raised before"
+        if any(not always(value) for value in decides(old)) and decides(new) and all(always(value) for value in decides(new)) and len({value.value for value in decides(new) if isinstance(value, ast.Constant)}) == 1:
+            return f"{name}() would always give the same answer"
+        if count(new, ast.Assert) < count(old, ast.Assert):
+            return f"{name}() loses an assertion"
+        yes_no = lambda node: any(isinstance(value, ast.Compare | ast.BoolOp) or always(value) or (isinstance(value, ast.UnaryOp) and isinstance(value.op, ast.Not)) for value in decides(node))  # noqa: E731
+        conditions = (ast.Compare, ast.Call)
+        if yes_no(old) and count(new, conditions) < count(old, conditions) and count(new, ast.If) <= count(old, ast.If):
+            return f"{name}() decides with fewer conditions than before"
+    return None
+
+
 class Workspace:
     def __init__(self, clone: Path) -> None:
         self.clone = clone.resolve()
@@ -147,6 +190,13 @@ class Workspace:
             if new - known:
                 hint = " Do not delete files. pytest's tmp_path fixture gives a folder that is cleaned up by itself." if is_test(relative) else ""
                 raise ToolError(f"This code may not use {', '.join(sorted(new - known))}.{hint}")
+            if old and not is_test(relative):
+                try:
+                    gone = loosened(before, content)
+                except (SyntaxError, ValueError):
+                    gone = None
+                if gone:
+                    raise ToolError(f"This change removes or loosens a check: {gone}. That is not a fix. Find the cause and keep every check. If only a person can decide that the check is wrong, say so.")
             if missing := undefined(content) - lost:
                 raise ToolError(f"{relative} uses {', '.join(sorted(missing))}, but nothing defines it there. Import or define it in the same scope.")
         newline = "\r\n" if old and b"\r\n" in old else "\n"

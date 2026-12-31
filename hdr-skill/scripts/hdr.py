@@ -35,7 +35,7 @@ from pathlib import Path
 
 HANDOFF, PLAN, RESULT = "repoguardian-handoff/1", "repoguardian-hdr-plan/1", "repoguardian-hdr-result/1"
 CATEGORIES = {"FIXABLE": "Can be fixed here", "NEEDS_INFO": "Needs information", "DUPLICATE": "Duplicate", "ALREADY_IN_PR": "Already in a pull request", "NEEDS_DECISION": "Needs your decision", "NOT_IN_CODE": "Not in this code", "NOT_READ": "Not read yet"}
-STATUSES = {"PLANNED": "Not started", "IN_PROGRESS": "Not finished", "FIXED": "Fixed locally, with a test", "DOCS_FIXED": "Docs changed locally, see the diff", "NOT_REPRODUCED": "Could not be reproduced", "STOPPED": "Stopped without a fix", "UNDONE": "Undone, the change is kept"}
+STATUSES = {"PLANNED": "Not started", "IN_PROGRESS": "Not finished", "FIXED": "Changed locally, tests pass", "DOCS_FIXED": "Docs changed locally, see the diff", "NOT_REPRODUCED": "Could not be reproduced", "STOPPED": "Stopped without a fix", "UNDONE": "Undone, the change is kept"}
 MAX_BYTES, MAX_ATTEMPTS, TEST_SECONDS = 20_000_000, 3, 900
 DOC = re.compile(r"\.(?:md|mdx|rst|txt|adoc)$|(?:^|/)(?:LICENSE|CHANGELOG|README)[^/]*$", re.I)
 NOT_DOC = re.compile(r"(?:^|/)(?:requirements|constraints)[^/]*\.txt$|(?:^|/)CMakeLists\.txt$", re.I)

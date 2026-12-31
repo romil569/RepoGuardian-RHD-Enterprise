@@ -292,7 +292,7 @@ def test_fix_with_proof(box: Box) -> None:
     (box.folder / "draft-report.json").write_text(json.dumps({"ISSUE-1": {"cause": "It divided by three.", "risk": "None known.", "pr_title": "Fix half", "pr_body": "Divides by two."}}))
     box.run("report")
     report = (box.folder / "hdr-report.md").read_text(encoding="utf-8")
-    assert "Fixed locally, with a test" in report and "Draft pull request" in report and "Nothing was pushed" in report
+    assert "Changed locally, tests pass" in report and "Draft pull request" in report and "Nothing was pushed" in report
 
 
 def test_a_passing_test_proves_nothing(box: Box) -> None:

@@ -233,7 +233,7 @@ function Report({ run, repositoryId }: { run: Run; repositoryId: number }) {
   return (
     <div className="work" key="report">
       <h2 className="work-title">{good.length === 0 ? "No fix is committed" : good.length === 1 ? "1 fix is ready" : `${good.length} fixes are ready`}</h2>
-      <p className="work-lead">{good.length ? "Each fix is a local commit on its own branch. Nothing was pushed." : "Your clone is as it was. Nothing was pushed."}</p>
+      <p className="work-lead">{good.length ? "Each fix is a local commit on its own branch. Nothing was pushed. Passing tests do not prove that a change is right, so read each one." : "Your clone is as it was. Nothing was pushed."}</p>
       {last?.proven && <dl className="totals"><div><dt>Tests before</dt><dd>{passed(last.proven.suite_before_summary)}</dd></div><div><dt>Tests with the last fix</dt><dd>{passed(last.proven.suite_after_summary)}</dd></div><div><dt>Files changed</dt><dd>{new Set(good.flatMap((item) => item.files)).size}</dd></div></dl>}
       <ul className="results">{rows.map((item) => {
         const [tone, word] = outcome(item), kept = isDone(item);

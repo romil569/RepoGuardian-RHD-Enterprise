@@ -42,7 +42,7 @@ test("send a finished report, copy the command, and read what HDR reports", asyn
     { ...row, id: third.id, category: "NOT_IN_CODE", status: "PLANNED" }
   ] }));
   await page.getByRole("button", { name: "Update status" }).click();
-  await expect(page.getByText("Fixed locally, with a test")).toHaveCount(1);
+  await expect(page.getByText("Changed locally, tests pass")).toHaveCount(1);
   await expect(page.getByText("Claimed, but not proven")).toHaveCount(1);
   await expect(page.getByText("Not in this code")).toHaveCount(1);
   await expect(page.getByText("<b>Cause</b> found").first()).toBeVisible();

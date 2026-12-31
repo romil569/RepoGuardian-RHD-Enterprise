@@ -159,7 +159,7 @@ The parts of the code that match its words best:
 
 Sort this finding. Categories:
 FIXABLE: the cause is in the code or documentation above, and a small change fixes it. This includes documentation that contradicts the code.
-NEEDS_INFO: the cause is not above, or the report lacks what is needed to find it.
+NEEDS_INFO: the cause is not above, or the report only says that something fails, without an input, an error or an expected result.
 NEEDS_DECISION: a new feature, or it is unclear what the right behaviour is.
 NOT_IN_CODE: the code above already behaves correctly.
 cause: one short sentence. file and line: where the cause is. change: the smallest fix, one short sentence."""}], SORT)
@@ -257,8 +257,8 @@ And this new test, which failed before the change:
 {failing[-600:]}
 
 Check the change strictly.
-problem is test when the test expects something that the finding does not ask for.
-problem is fix when the change is wrong for other inputs, only satisfies this one test, removes something that is still needed, or fixes another problem.
+problem is test when the test expects something that the finding does not say, for example a value that the finding never mentions and that does not follow from it.
+problem is fix when the change removes or loosens a check, is wrong for other inputs, only satisfies this one test, removes something that is still needed, or fixes another problem.
 Otherwise problem is none. why: one short sentence."""}], REVIEW)
         except (Lost, Stopped):
             raise

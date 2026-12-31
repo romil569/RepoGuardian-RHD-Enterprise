@@ -123,7 +123,7 @@ function Start({ data, repository }: { data: Hdr; repository: Repo }) {
 }
 
 const DECISION: Record<string, string> = { FIXABLE: "Can be fixed here", NEEDS_INFO: "Needs information", DUPLICATE: "Duplicate", ALREADY_IN_PR: "Already in a pull request", NEEDS_DECISION: "Needs your decision", NOT_IN_CODE: "Not in this code", NOT_READ: "Not read yet" };
-const STATUS: Record<string, [string, Tone]> = { SENT: ["Waiting for HDR", "neutral"], PLANNED: ["Not started", "neutral"], IN_PROGRESS: ["Not finished", "info"], FIXED: ["Fixed locally, with a test", "good"], DOCS_FIXED: ["Docs changed locally", "good"], NOT_REPRODUCED: ["Could not be reproduced", "high"], STOPPED: ["Stopped without a fix", "high"], UNDONE: ["Undone, the change is kept", "neutral"], NOT_PROVEN: ["Claimed, but not proven", "critical"] };
+const STATUS: Record<string, [string, Tone]> = { SENT: ["Waiting for HDR", "neutral"], PLANNED: ["Not started", "neutral"], IN_PROGRESS: ["Not finished", "info"], FIXED: ["Changed locally, tests pass", "good"], DOCS_FIXED: ["Docs changed locally", "good"], NOT_REPRODUCED: ["Could not be reproduced", "high"], STOPPED: ["Stopped without a fix", "high"], UNDONE: ["Undone, the change is kept", "neutral"], NOT_PROVEN: ["Claimed, but not proven", "critical"] };
 
 function Findings({ data, repository }: { data: Hdr; repository: Repo }) {
   const result = data.result;

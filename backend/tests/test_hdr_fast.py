@@ -9,7 +9,7 @@ import pytest
 from app.services import hdr_fast
 from app.services.hdr_engine import FIX
 from app.services.hdr_fast import FastEngine, related
-from app.services.hdr_tools import HDR, Workspace
+from app.services.hdr_tools import HDR, Workspace, loosened
 from test_hdr_engine import GOOD_EDIT, GOOD_TEST, box, git, untouched  # noqa: F401
 
 
@@ -154,3 +154,38 @@ def test_a_plan_stops_starting_new_work_when_the_time_is_over(box) -> None:  # n
     assert "NOT_READ" in rows and "FIXABLE" in rows
 
 
+
+
+CHECK = "def valid(email):\n    if not email:\n        raise ValueError('empty')\n    return '@' in email and email.endswith('.com')\n"
+
+
+@pytest.mark.parametrize("new", [
+    CHECK.replace("return '@' in email and email.endswith('.com')", "return True"),
+    CHECK.replace("    if not email:\n        raise ValueError('empty')\n", ""),
+    CHECK.replace(" and email.endswith('.com')", ""),
+])
+def test_a_change_that_takes_a_check_away_is_refused(new) -> None:
+    assert loosened(CHECK, new)
+
+
+@pytest.mark.parametrize("new", [
+    CHECK.replace("'.com')", "('.com', '.in'))"),
+    CHECK.replace("email.endswith", "email.lower().endswith"),
+    CHECK.replace("if not email:", "if not email or email.isspace():"),
+])
+def test_a_corrected_check_is_allowed(new) -> None:
+    assert loosened(CHECK, new) is None
+
+
+def test_a_check_that_goes_away_never_reaches_the_person(box) -> None:  # noqa: F811
+    change = broken({"src/calc.py": "def half(value):\n    return value / 2\n\n\ndef allowed(mail):\n    return mail.endswith('.com')\n"})
+    def both(clone, handoff):
+        change(clone, handoff)
+        rewrite(handoff, clone, [{"id": "ISSUE-1", "number": 1, "type": "BUG", "title": "half allowed mail", "untrusted_text": "allowed fails"}])
+    model = Quick(tests=["import sys\nsys.path.insert(0, 'src')\nfrom calc import allowed\n\n\ndef test_a():\n    assert allowed('a@demo')\n"], edits=[{"path": "src/calc.py", "old": "    return mail.endswith('.com')", "new": "    return True"}])
+    result = fix(start(box, model, both))
+    assert result["status"] == "STOPPED" and "loosens a check" in result["reason"] and untouched_tree(box[0])
+
+
+def untouched_tree(clone) -> bool:
+    return not git(clone, "status", "--porcelain")
