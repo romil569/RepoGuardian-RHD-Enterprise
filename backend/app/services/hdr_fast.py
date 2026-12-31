@@ -15,21 +15,25 @@ from pathlib import Path
 from posixpath import relpath
 from typing import Any
 
-from app.services.hdr_engine import CATEGORIES, FIX, SYSTEM, Engine, EngineError, Lost, Model, OllamaModel, Stopped, module_of, one_line, schema
+from app.services.hdr_engine import CATEGORIES, FIX, SYSTEM, Engine, EngineError, Lost, Model, OllamaModel, Stopped, module_of, one_line, schema, text
 from app.services.hdr_tools import ToolError, Workspace, is_doc, is_test
 
 PLAN_CODE, FIX_CODE = 6000, 9000  # characters of code in one question
 SLIPS = 2  # unusable answers for each finding, such as an edit that does not fit the file, before they count as a failed try
 CODE = re.compile(r"\.(?:py|[cm]?[jt]sx?|go|rs|java|rb|md|rst)$")
-SORT = schema(example="string", cause="string", category={"type": "string", "enum": [name for name in CATEGORIES if name != "DUPLICATE"]}, file="string", line="integer", change="string")
+SORT = schema(example=text(300), cause=text(400), category={"type": "string", "enum": [name for name in CATEGORIES if name != "DUPLICATE"]}, file="string", line="integer", change=text(400))
 EDITS = FIX["properties"]["edits"]
-BOTH = schema(example="string", cause="string", test_code="string", edits=EDITS, commit_message="string", risk="string")
-REVIEW = schema(asked="string", why="string", problem={"type": "string", "enum": ["none", "test", "fix"]})
+BOTH = schema(example=text(300), cause=text(400), test_code="string", edits=EDITS, commit_message=text(150), risk=text(300))
+RIGHT = schema(rule=text(300), right=text(400), expects=text(200), same="boolean")
+REVIEW = schema(asked=text(300), why=text(300), problem={"type": "string", "enum": ["none", "test", "fix"]})
 # How a test fails when the test itself is wrong. A report that names the same error is about the code.
 BROKEN_TEST = {
     "ImportError": r"\b(?:ImportError|ModuleNotFoundError)\b", "NameError": r"\bNameError\b", "fixture": r"fixture '[^']+' not found",
     "TypeError": r"TypeError: .*(?:unexpected keyword argument|required positional argument|takes \d+ positional|required keyword-only)",
 }
+
+CRASH = re.compile(r"^E\s+(?:[\w]+\.)*(\w*(?:Error|Exception|Iteration|Interrupt|Exit)\w*)\b", re.M)
+SAYS_CRASH = re.compile(r"\b(?:crash\w*|errors?|exceptions?|traceback|rais(?:e|es|ed|ing)|fails? with|throws?)\b")
 
 
 class Piece:
@@ -110,6 +114,7 @@ def related(space: Workspace, text: str, places: list[tuple[str, int]], favourit
 
 class FastEngine(Engine):
     tries = 2
+    chances = 2
     context, answer = 8192, 1500  # tokens. One size for every question, because Ollama loads the model again when it changes
 
     def __init__(self, handoff: Path, clone: Path, model: Model, *args: Any, **options: Any) -> None:
@@ -241,11 +246,36 @@ cause: one short sentence that explains exactly that wrong result. Read the docs
         ok, out = self.step("reproduce", name, "--", "python", "-m", "pytest", path)
         said = f"{item.get('title') or ''} {item.get('untrusted_text') or ''} {item.get('proof') or ''}".lower()
         wrong = next((kind for kind, form in BROKEN_TEST.items() if re.search(form, out) and kind.lower() not in said), None)
+        crash = next((kind for kind in CRASH.findall(out) if kind != "AssertionError"), None)
+        if ok and not wrong and crash and crash.lower() not in said and not SAYS_CRASH.search(said):
+            wrong = crash  # it stopped before it could compare a result, and the finding reports no error
         if ok and not wrong:
+            if doubt := self._wrong_result(item, entry, path):
+                self.space.undo(tests=True)
+                return None, doubt
             self.emit("reproduced", {"id": name, "test": path, "output": out})
             return out, ""
         self.space.undo(tests=True)
         return None, f"{'The test fails because the test itself is wrong.' if ok else 'The test does not show the bug.'}\n{out[-1500:]}"
+
+    def _wrong_result(self, item: dict[str, Any], entry: dict[str, Any], path: str) -> str:
+        """Asks for the right result without the plan or the change, so that a mistake in them is not repeated here."""
+        if module_of(item):
+            return ""
+        seen = self.ask([*self._start(), {"role": "user", "content": f"""{self._describe(item)}
+
+The code as it is now. It has the bug, but its names and docstrings say what it should do:
+{related(self.space, f"{item.get('title') or ''} {item.get('untrusted_text') or ''}", [(entry['file'], entry['line'])], set(), 3500)}
+
+A new test for this bug:
+{self.space.text(path)[:2500]}
+
+Is the result that the test expects the right one? Do not trust the test.
+rule: what the finding and the docstring say must happen, in one sentence.
+right: apply that rule step by step to the input of the test, and give the right result.
+expects: the result that the test asserts.
+same: true only when right and expects are the same result. If the test expects something that the finding complains about, or what the docstring rules out, it is false."""}], RIGHT)
+        return "" if seen["same"] is True else f"The test expects the wrong result: {str(seen['expects'])[:200]}. The rule is: {str(seen['rule'])[:300]} Right would be: {str(seen['right'])[:400]}"
 
     def _look_again(self, item: dict[str, Any], failing: str) -> str:
         """A second look by the model at the finished change. It can only say no: a yes still needs every test to pass."""

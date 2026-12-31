@@ -16,8 +16,9 @@ from test_hdr_engine import GOOD_EDIT, GOOD_TEST, box, git, untouched  # noqa: F
 class Quick:
     """Answers from lists. The last answer repeats."""
 
-    def __init__(self, tests=(GOOD_TEST,), edits=(GOOD_EDIT,), reviews=("none",)) -> None:
+    def __init__(self, tests=(GOOD_TEST,), edits=(GOOD_EDIT,), reviews=("none",), right=True) -> None:
         self.tests, self.edits, self.reviews, self.asked = list(tests), list(edits), list(reviews), []
+        self.right = right
 
     def take(self, rows):
         return rows.pop(0) if len(rows) > 1 else rows[0]
@@ -29,6 +30,8 @@ class Quick:
             return {"example": "", "cause": "It divides by three.", "category": "FIXABLE", "file": "src/calc.py", "line": 2, "change": "divide by two"}
         if schema is hdr_fast.REVIEW:
             return {"asked": "", "why": "wrong for other inputs", "problem": self.take(self.reviews)}
+        if schema is hdr_fast.RIGHT:
+            return {"rule": "Half of the value.", "right": "2", "expects": "2", "same": self.right}
         assert schema in (FIX, hdr_fast.BOTH)
         answer = {"cause": "It divided by three.", "edits": [self.take(self.edits)], "commit_message": "Fix half", "risk": "None known."}
         return answer | ({"example": "", "test_code": self.take(self.tests)} if schema is hdr_fast.BOTH else {})
@@ -60,7 +63,7 @@ def test_one_question_for_the_plan_two_for_the_fix(box) -> None:  # noqa: F811
     model = Quick()
     engine = start(box, model)
     assert fix(engine)["status"] == "WAITING"
-    assert model.asked == [hdr_fast.SORT, hdr_fast.BOTH, hdr_fast.REVIEW]
+    assert model.asked == [hdr_fast.SORT, hdr_fast.BOTH, hdr_fast.RIGHT, hdr_fast.REVIEW]
 
 
 @pytest.mark.parametrize("model", [
@@ -72,6 +75,8 @@ def test_one_question_for_the_plan_two_for_the_fix(box) -> None:  # noqa: F811
     Quick(edits=[{"path": "tests/test_calc.py", "old": "    assert half(0) == 0", "new": "    pass"}]),
     Quick(reviews=["fix"]),
     Quick(reviews=["test"]),
+    Quick(right=False),  # the test expects a wrong result
+    Quick(tests=[GOOD_TEST.replace("half(4)", "half([4])")]),  # crashes, although the finding reports a wrong result
 ])
 def test_two_failed_tries_end_without_a_change(box, model) -> None:  # noqa: F811
     result = fix(start(box, model))
