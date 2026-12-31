@@ -18,7 +18,7 @@
 | Area | Automated | For real | Deployed | Still needed |
 | --- | --- | --- | --- | --- |
 | Backend and API | Yes | Yes, on Windows and Linux | No | |
-| Web app | Yes, 132 browser tests in Chrome. One clicks every control in four layouts | Yes, in Chrome and Edge on Windows. On 31 December 74 features, 24 HDR steps and every control on 15 pages were used in Chrome, which led to fixes | No | Firefox, Safari and a screen reader |
+| Web app | Yes, 132 browser tests in Chrome. One clicks every control in four layouts | Yes, in Chrome and Edge on Windows. On 31 December 74 features, 23 HDR steps and every control on 15 pages were used in Chrome. After the fixes that this led to, all 74 and all 23 passed | No | Firefox, Safari and a screen reader |
 | Reading public repositories | Yes, against synthetic responses | Yes, four repositories compared with GitHub | No | |
 | Reading a private repository | Yes, against synthetic responses | **Not tested** | No | One analysis with your sign-in |
 | Posting approved comments and labels | Yes, against synthetic GitHub | **Not tested** | Off | Your decision to turn it on |
@@ -31,7 +31,7 @@
 | MCP server | Yes | Yes, with the real API | - | One try inside your MCP client |
 | Windows scripts | One check of the start address | Yes, with a new setup that followed only the README | - | |
 | Containers | CI job written | Images built and the full set ran on Linux with one real analysis on 2026-12-30. Docker Desktop **not tested** | No | One run on Docker Desktop |
-| CI | - | **Not run on GitHub.** Its commands ran locally | - | A push |
+| CI | - | Yes, on GitHub for every push and pull request. The browser tests use the production build | - | |
 | AWS Terraform | No | No | No | It is a skeleton without resources |
 
 The public site at `repoguardian-rhd.vercel.app` still runs the old version. It was not checked or changed in this work.
@@ -42,7 +42,7 @@ Run on 31 December 2026.
 
 | Command | Result |
 | --- | --- |
-| `pytest -q` in `backend` | 609 passed on Linux with the final code. 601 passed on Windows 11 with the version before the last fixes |
+| `pytest -q` in `backend` | 614 passed on Linux with the final code. 612 passed on Windows 11 with commit `08d82fe`, before the last two tests were added |
 | HDR plugin tests, Windows 11 | 36 passed, 1 skipped, which cannot run on Windows |
 | Product flow, sync, attack, access and HDR handoff tests on PostgreSQL 16, with migrations up, down and up | 81 passed |
 | `npm run lint`, `typecheck`, `build` (frontend) | Passed |

@@ -1,5 +1,9 @@
 # RepoGuardian
 
+![RepoGuardian scans a repository, then HDR connects, fixes one bug and shows that all tests pass](docs/media/preview.gif)
+
+This is the real app on a Windows laptop. The bug was planted in a test copy. [Watch the full video](docs/media/preview.mp4) (75 seconds, no sound).
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 RepoGuardian helps you look after a GitHub repository. It reads the issues, pull requests, releases and source code, tells you what needs attention first, and answers questions with links to its sources. RHD, the Repository Health Director, is the part that does the analysis.
@@ -90,10 +94,10 @@ In the last run of the 20 bugs, no wrong fix passed. In the run before, one wron
 
 | | |
 | --- | --- |
-| Tests | 646 backend and HDR tests, 132 browser tests and the MCP checks pass |
+| Tests | 651 backend and HDR tests, 132 browser tests and the MCP checks pass. They run on GitHub for every pull request |
 | Speed on one laptop (RTX 5050 8 GB) | First results of a normal repository in about 6 seconds, the full report in about 17, a refresh in about 4 |
 | Tried for real | Windows 11, and read-only analyses of public repositories, compared with GitHub |
-| Not tried yet | Private repositories on live GitHub, posting to GitHub, CI on GitHub, a real cloud model, Firefox and Safari |
+| Not tried yet | Private repositories on live GitHub, posting to GitHub, a real cloud model, Firefox and Safari |
 | Public demo | <https://repoguardian-rhd.vercel.app> runs an earlier version |
 | Not included | User accounts, GitHub App sign-in, meaning-based search, trained models |
 
