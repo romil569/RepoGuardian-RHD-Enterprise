@@ -18,7 +18,7 @@
 | Area | Automated | For real | Deployed | Still needed |
 | --- | --- | --- | --- | --- |
 | Backend and API | Yes | Yes, on Windows and Linux | No | |
-| Web app | Yes, 128 browser tests in Chrome. One clicks every control in four layouts | Yes, in Chrome and Edge on Windows. On 31 December 74 features, 24 HDR steps and every control on 15 pages were used in Chrome, which led to two fixes | No | Firefox, Safari and a screen reader |
+| Web app | Yes, 132 browser tests in Chrome. One clicks every control in four layouts | Yes, in Chrome and Edge on Windows. On 31 December 74 features, 24 HDR steps and every control on 15 pages were used in Chrome, which led to fixes | No | Firefox, Safari and a screen reader |
 | Reading public repositories | Yes, against synthetic responses | Yes, four repositories compared with GitHub | No | |
 | Reading a private repository | Yes, against synthetic responses | **Not tested** | No | One analysis with your sign-in |
 | Posting approved comments and labels | Yes, against synthetic GitHub | **Not tested** | Off | Your decision to turn it on |
@@ -46,7 +46,7 @@ Run on 31 December 2026.
 | HDR plugin tests, Windows 11 | 36 passed, 1 skipped, which cannot run on Windows |
 | Product flow, sync, attack, access and HDR handoff tests on PostgreSQL 16, with migrations up, down and up | 81 passed |
 | `npm run lint`, `typecheck`, `build` (frontend) | Passed |
-| `npm run e2e` on the production build | 128 passed, 4 skipped by design (Linux) |
+| `npm run e2e` on the production build | 132 passed, 4 skipped by design (Linux). Tests that failed on the way were fixed and run again |
 | `npm run typecheck`, `npm test` (MCP) | Passed |
 
 The containers were built on 30 December and not again after the speed changes.

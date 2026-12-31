@@ -70,3 +70,13 @@ test("sources open in a panel on small screens", async ({ page, viewport }) => {
   await page.getByRole("button", { name: "Show source 1" }).first().click();
   await expect(page.getByRole("dialog", { name: "Sources" }).getByRole("link").first()).toHaveAttribute("href", /github\.com\/repoguardian-sample/);
 });
+
+test("the weekly chart stays in place while a bar is chosen", async ({ page }) => {
+  await page.goto("/");
+  const bar = page.getByRole("button", { name: /^Week of/ }).first();
+  await bar.scrollIntoViewIfNeeded();
+  const before = (await bar.boundingBox())!.y;
+  await bar.hover();
+  await expect(page.getByText(/^Week of .* opened, \d+ closed$/)).toBeVisible();
+  expect((await bar.boundingBox())!.y).toBe(before);
+});

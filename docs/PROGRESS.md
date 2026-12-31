@@ -24,8 +24,8 @@ The owner approved going from gate to gate without stopping, as long as the chec
 | 4 RHD | "Fact" statements: 200 of 217 correct (92%) in three rounds with 15 repositories. The target of 95% was missed, so the two weak kinds are now "possible" | [evaluation.md](evaluation.md) |
 | 5 HDR and Deck | Connect HDR with three real checks, plan, approve, stop, undo, put back, one yes per commit, fix report, Command Deck with real data | [hdr.md](hdr.md), `frontend/tests/e2e/deck.spec.ts` |
 | 6 Release check | Tests, lint, types and builds pass. Hostile input, foreign host names, wrong origins and damaged files are refused. Speed measured on the laptop | [RELEASE_READINESS.md](RELEASE_READINESS.md) |
-| 7 Audit | Every feature used in Chrome on the laptop: 74 RHD features, 24 HDR steps, 306 presses on 15 pages. Found: scrolling led to an empty page, Ctrl+K was lost right after Escape, and HDR called a finding fixable for a reason that the code contradicts | `frontend/tests/e2e/`, `backend/tests/test_hdr_fast.py` |
-| 8 Fixes | All three are fixed, each with a test that failed before | commits `50e1236`, `a1aea34` |
+| 7 Audit | Every feature used in Chrome on the laptop: 74 RHD features, 24 HDR steps, 306 presses on 15 pages. Found: scrolling led to an empty page, Ctrl+K was lost right after Escape, the weekly chart made the page jump on phones, and HDR called a finding fixable for a reason that the code contradicts | `frontend/tests/e2e/`, `backend/tests/test_hdr_fast.py` |
+| 8 Fixes | All four are fixed, each with a test that failed before | commits `50e1236`, `a1aea34` and the one after them |
 
 ## Next step
 

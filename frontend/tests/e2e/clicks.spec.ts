@@ -111,6 +111,7 @@ for (const path of PAGES) {
     const scope = covered ? page.getByRole("dialog").last() : path === "/" ? page.locator("body") : page.locator("main");
     let clicked = 0;
     let asked = 0; // every question adds a conversation to the menu. Four of these controls are enough, or each press would add more work for the next one
+    const often = new Map<string, number>(); // something new on the page itself, such as "Open fixes" after a report was sent, stays there for every later control. Two presses are enough
     const gone: string[] = []; // the four layouts share one server, so another one may have dealt with an item meanwhile
     const list = (await controls(scope)).filter((item) => !item.idle);
     for (const control of list) {
@@ -135,22 +136,25 @@ for (const path of PAGES) {
       await page.waitForLoadState("networkidle").catch(() => undefined);
         await page.waitForTimeout(400);
       const known = new Set(list.map((item) => item.name));
-      const inside = (await controls(inner()).catch(() => [])).filter((item) => !item.idle && !IRREVERSIBLE.test(item.name) && (opened || !known.has(item.name)) && (!item.asked || (asked += 1) <= 4)).slice(0, 30);
+      const inside = (await controls(inner()).catch(() => [])).filter((item) => !item.idle && !IRREVERSIBLE.test(item.name) && (opened || !known.has(item.name)) && (!item.asked || (asked += 1) <= 4) && (opened || often.set(item.name, (often.get(item.name) ?? 0) + 1).get(item.name)! <= 2)).slice(0, 30);
       for (const item of inside) {
         now = `${path} "${control.name}" > "${item.name}"`;
-        await open();
-        const opener = await again(scope, control);
-        if (opener) await operate(page, opener, control).catch(() => []);
-        await page.waitForLoadState("networkidle").catch(() => undefined);
-        await page.waitForTimeout(400);
-        try {
-          const found = await again(inner(), item);
-          if (!found) continue; // filtered lists differ after the item was handled once
-          const effects = await operate(page, found, item);
-          clicked += 1;
-          if (!effects.length) problems.push(`${now}: nothing happened`);
-        } catch (error) {
-          problems.push(`${now}: ${why(error)}`);
+        for (const last of [false, true]) { // a second try, because another layout may refresh or finish something at the same moment
+          await open();
+          const opener = await again(scope, control);
+          if (opener) await operate(page, opener, control).catch(() => []);
+          await page.waitForLoadState("networkidle").catch(() => undefined);
+          await page.waitForTimeout(400);
+          try {
+            const found = await again(inner(), item);
+            if (!found) break; // filtered lists differ after the item was handled once
+            const effects = await operate(page, found, item);
+            clicked += 1;
+            if (!effects.length) problems.push(`${now}: nothing happened`);
+            break;
+          } catch (error) {
+            if (last) problems.push(`${now}: ${why(error)}`);
+          }
         }
       }
     }

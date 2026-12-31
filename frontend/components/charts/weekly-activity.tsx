@@ -24,7 +24,7 @@ export function WeeklyActivity({ weeks }: { weeks: Health["history"]["weekly"] }
     <figure className="px-4 pb-4 sm:px-5">
       <div className="flex min-h-6 flex-wrap items-center justify-between gap-2 text-[13px]">
         <ul className="flex gap-4">{SERIES.map((series) => <li key={series.key} className="flex items-center gap-1.5 text-muted"><span aria-hidden className="h-2.5 w-2.5 rounded-sm" style={{ background: series.color }} />{series.label}</li>)}</ul>
-        <p aria-live="polite" className="tabular-nums text-muted">{shown ? `Week of ${day(shown.week_start)}: ${shown.opened} opened, ${shown.closed} closed` : `12 weeks: ${opened} opened, ${closed} closed`}</p>
+        <p aria-live="polite" className="w-full tabular-nums text-muted sm:w-auto">{shown ? `Week of ${day(shown.week_start)}: ${shown.opened} opened, ${shown.closed} closed` : `12 weeks: ${opened} opened, ${closed} closed`}</p>
       </div>
       <div className="mt-3 flex gap-2">
         <div aria-hidden className="flex w-6 flex-col justify-between text-right text-xs tabular-nums text-muted" style={{ height: HEIGHT }}><span className="-mt-2">{top}</span><span className="-mb-2">0</span></div>
