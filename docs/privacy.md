@@ -11,10 +11,18 @@ Repository details, issues, comments, pull requests, releases, commits, excerpts
 | To | What | When |
 | --- | --- | --- |
 | GitHub | Requests for the repositories you add. Approved comments and labels, if you turned writes on | When you analyze, refresh or approve |
-| Ollama | The question and the selected evidence. Local, unless you set another address | When Ollama is running |
+| Ollama | The question and the selected evidence. Local, unless you set another address | When Ollama is running and has the chosen model |
+| Ollama, for HDR | Findings, and parts of the code in the copy you chose. Always this computer, never a cloud model | Only after you press Connect HDR |
+| GitHub, for HDR | A download of the public repository | Only when you press Get a copy for HDR |
 | Groq, OpenRouter or OpenAI | The question and the selected evidence | Only with your key. Never for private repositories, unless `ALLOW_EXTERNAL_MODEL_FOR_PRIVATE_REPOS=true` |
 
-A repository counts as private until GitHub says that it is public. There is no telemetry, and the project has no analytics.
+A repository counts as private until GitHub says that it is public. RepoGuardian has no telemetry and no analytics. Next.js, which runs the web app, would report its own usage to its maker. RepoGuardian's start commands turn that off.
+
+## What HDR keeps
+
+HDR keeps the findings, its plan, your approvals, test output, fix reports and patch files in `hdr-work\` in the project folder. Its fixes are local git branches in the copy that you chose. Nothing is pushed. Removing a repository in the app deletes its files there. Copies in `hdr-work\clones\` stay until you delete them.
+
+HDR runs the project's tests only after you allow it. Those tests are that project's own code. RepoGuardian cannot control what they send or change.
 
 ## In the browser
 

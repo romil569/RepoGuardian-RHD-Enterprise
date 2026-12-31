@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "start": "next start",
-    "build": "next build",
+    "dev": "node next.mjs dev",
+    "start": "node next.mjs start",
+    "build": "node next.mjs build",
     "e2e": "playwright test",
     "lint": "eslint app components lib tests",
     "typecheck": "tsc --noEmit"
