@@ -1,5 +1,6 @@
 """Mistakes that showed up when the app analyzed a real repository. Each one keeps a test."""
 
+import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -452,10 +453,12 @@ def test_reading_changed_files_does_not_block_other_writers(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'shared.db'}", connect_args={"check_same_thread": False, "timeout": 0.2})
     Base.metadata.create_all(engine)
     written = []
+    one_at_a_time = threading.Lock()
 
     class Asking(SampleGitHub):
         def get_pull_request_files(self, *args, **kwargs):
-            with Session(engine) as other:  # somebody asks a question while GitHub is being read
+            # Files are read side by side. One question at a time, or the questions would lock out each other.
+            with one_at_a_time, Session(engine) as other:  # somebody asks a question while GitHub is being read
                 ensure_public_session(other, 1)
                 other.commit()
             written.append(1)
