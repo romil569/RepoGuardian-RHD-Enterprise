@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -198,6 +199,16 @@ class Run:
                 return path
         raise Stop("pytest is not installed here, so the tests cannot run. In your copy of the repository, install what its tests need. HDR does not install anything.")
 
+    def own_settings(self) -> str:
+        """pytest looks for its settings in the folders above, so a copy inside another project would use that project's."""
+        for name, form in (("pytest.ini", ""), (".pytest.ini", ""), ("pytest.toml", ""), (".pytest.toml", ""), ("pyproject.toml", r"^\[tool\.pytest"), ("tox.ini", r"^\[pytest\]"), ("setup.cfg", r"^\[tool:pytest\]")):
+            path = self.clone / name
+            if path.is_file() and re.search(form, path.read_text(encoding="utf-8", errors="replace"), re.M):
+                return ""
+        empty = self.folder / "no-settings.ini"
+        empty.write_text("[pytest]\n", encoding="utf-8")
+        return " ".join(shlex.quote(word) for word in ("-c", empty.as_posix(), f"--rootdir={self.clone.as_posix()}", f"--confcutdir={self.clone.as_posix()}"))
+
     def test(self, command: list[str]) -> dict:
         if not self.guard.get("tests"):
             raise Stop(f"Running this repository's code is not allowed yet. The person allows `{' '.join(self.plan.get('test_command') or [])}` by sending: HDR RUN TESTS")
@@ -209,6 +220,7 @@ class Run:
             raise Stop(f"{command[0]} is not installed here. HDR does not install anything.")
         env = {key: value for key, value in os.environ.items() if not SECRET_ENV.search(key)} | {"PYTHONDONTWRITEBYTECODE": "1", "CI": "1"}
         env |= self.plan.get("test_env") or {}
+        env["PYTEST_ADDOPTS"] = self.own_settings()
         before, started = self.changed("HEAD"), time.monotonic()
         code, output = self.run_tests([program, *command[1:]], env)
         failing = sorted(set(re.findall(r"^(?:FAILED|ERROR) (\S+)|^--- FAIL: (\S+)|^(?:FAIL|ERROR): (.+)$", output, re.M)))

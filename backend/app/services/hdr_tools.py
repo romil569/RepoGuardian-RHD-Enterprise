@@ -183,6 +183,37 @@ def without_numbers(text: str) -> str:
     return "\n".join(re.sub(r"^\s*\d+: ?", "", row) for row in rows) if all(re.match(r"\s*\d+:(?: |$)", row) for row in rows if row.strip()) else text
 
 
+def unproven_text(before: str, after: str, code: str) -> str | None:
+    """Why a change in a document cannot be checked against the code. No test covers a text, so only facts that the code shows are changed."""
+    old, new = before.splitlines(), after.splitlines()
+    moves = [row for row in difflib.ndiff(old, new) if row[:2] in {"- ", "+ "}]
+
+    def words(sign: str) -> list[str]:
+        return [word for row in moves if row[0] == sign for word in (re.sub(r"^[^\w\-./]+|\W+$", "", part) for part in re.split(r"\s+|(?<=\])(?=\()", row[2:])) if word]
+
+    def fact(word: str) -> bool:  # a number, a name in the code, an option or a path
+        return bool(re.search(r"\d|_|\w[./]\w|^--?\w|[a-z][A-Z]", word))
+
+    def known(word: str) -> bool:
+        return re.search(rf"(?<![\w.]){re.escape(re.sub(r'^(?:[.]{{1,2}}/)+', '', word))}(?![\w]|\.\d)", code) is not None
+
+    gone, fresh = words("-"), words("+")
+    for word in list(fresh):
+        if word in gone:
+            gone.remove(word)
+            fresh.remove(word)
+    facts = [word for word in fresh if fact(word)]
+    if wrong := [word for word in facts if not known(word)]:
+        return f"{', '.join(wrong[:4])} is not in the code"
+    if facts and len(fresh) - len(facts) <= 12:
+        return None
+    if not fresh and any(fact(word) and not known(word) for word in gone):
+        return None  # it only removes something that the code does not have
+    if fresh and len(fresh) == len(gone) <= 4 and all(difflib.SequenceMatcher(None, a.lower(), b.lower()).ratio() >= 0.7 for a, b in zip(gone, fresh, strict=True)):
+        return None  # spelling
+    return "the new words state nothing that the code can show, such as a value, a name or an option"
+
+
 class Workspace:
     def __init__(self, clone: Path) -> None:
         self.clone = clone.resolve()
@@ -305,6 +336,12 @@ class Workspace:
         if result == text:
             raise ToolError("The edit changes nothing.")
         self.write(relative, result)
+
+    def check_docs(self) -> None:
+        code = "\n".join([*self.names, *(self.text(name) for name in self.names[:2000] if not is_doc(name) and (self.clone / name).is_file() and (self.clone / name).stat().st_size <= MAX_FILE_BYTES)])
+        for name, old in self.before.items():
+            if is_doc(name) and (why := unproven_text((old or b"").decode("utf-8", "replace"), self.text(name), code)):
+                raise ToolError(f"This text cannot be checked: {why}. Correct only what contradicts the code, and use the value from the code.")
 
     def diff(self) -> str:
         """What this object changed so far, without the new test."""

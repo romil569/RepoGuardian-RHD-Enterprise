@@ -104,6 +104,7 @@ RHD never waits for HDR. The handoff is made after the report is saved. If it fa
 - Text from issues and code is treated as data. It is shown as plain text, and instructions hidden in it cannot approve anything.
 - Every commit needs its own yes. The yes is tied to the exact change that was shown: if a file or the message changes afterwards, HDR refuses to commit.
 - A fix that changes or removes existing tests is refused. So is one that takes a check away or makes a function always give the same answer.
+- A document is changed only when the new text gives a value, a name or a path that is in the code, or corrects spelling. No test can check a text, so compare it yourself before you approve.
 - In Fast, the model checks the test and the change once more. If it doubts a change and still keeps it, you see the doubt next to the diff.
 - RepoGuardian talks to Ollama at `127.0.0.1` only. Models that Ollama runs in the cloud are not offered.
 - With Claude Code, only a message made up of `HDR …` lines approves anything. A hook refuses edits, commits, network tools and other programs until then, and pushes always. If the hook does not run, HDR stops.

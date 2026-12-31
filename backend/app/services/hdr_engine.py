@@ -292,6 +292,8 @@ class Engine:
         """Decisions that need no model."""
         if HDR.is_security(item):
             return {"category": "NEEDS_DECISION", "reason": "Security findings need a person's decision."}
+        if str(item.get("type")).startswith("MAINTENANCE_"):
+            return {"category": "NEEDS_DECISION", "reason": "This is about the project as a whole, not about one wrong line. A person chooses what to add or change."}
         pulls = [pull for pull in self.handoff.get("open_pull_requests") or [] if item.get("number") and item["number"] in (pull.get("mentions_issues") or [])]
         if pulls:
             return {"category": "ALREADY_IN_PR", "pull_request": pulls[0]["number"], "reason": f"Open pull request {pulls[0]['number']} mentions this issue."}
@@ -534,9 +536,10 @@ Correct only the documentation, so that it matches the code. Check the right val
             answer = self.ask(messages, FIX)
             try:
                 self._apply(answer, docs=True)
+                self.space.check_docs()
                 ok, out = self.step("finish-docs", name, "--message", one_line(answer["commit_message"], entry))
                 if ok:
-                    return self._waiting(name, answer, out)
+                    return self._waiting(name, {**answer, "risk": f"No test can check a text. Compare it with the code before you approve. {answer['risk']}"}, out)
             except ToolError as exc:
                 out = f"The edit was not made. {exc}"
             self.space.undo()

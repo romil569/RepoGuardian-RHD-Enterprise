@@ -20,6 +20,7 @@ FILES = {
     "tracker/invoice.py": "def total(prices):\n    \"\"\"The sum of all prices in euros.\"\"\"\n    return int(sum(prices))\n",
     "tests/test_invoice.py": "from tracker.invoice import total\n\n\ndef test_empty_invoice():\n    assert total([]) == 0\n\n\ndef test_whole_euros():\n    assert total([2, 3]) == 5\n",
     "tests/test_map.py": "from tracker.map import position\n\n\ndef test_the_middle():\n    assert position(0, 0) == (50, 50)\n",
+    "tracker/settings.py": "import os\n\nTRACKER_CARRIER_TIMEOUT = int(os.environ.get(\"TRACKER_CARRIER_TIMEOUT\", \"10\"))  # seconds\n",
     "README.md": "# Parcel Tracker\n\nAn API and web page that track parcels.\n\n## Configuration\n\nTRACKER_CARRIER_TIMEOUT is not documented yet.\n",
     ".gitignore": "__pycache__/\n.pytest_cache/\n",
 }

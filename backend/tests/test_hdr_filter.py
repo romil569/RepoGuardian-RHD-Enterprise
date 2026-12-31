@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from app.services.hdr_tools import ToolError, Workspace, risky
+from app.services.hdr_tools import ToolError, Workspace, risky, unproven_text
 
 REFUSED = [
     "import os as o\no.system('x')", "import os\nx = os\ny = x\ny.system('x')", "import os\ngetattr(os, 'sys' + 'tem')('x')",
@@ -39,3 +39,29 @@ def test_a_new_file_cannot_take_the_place_of_a_module(tmp_path, name):
     assert not (tmp_path / name).exists()
     space.edit("src/prices.py", "", "X = 1\n")
     assert (tmp_path / "src/prices.py").exists()
+
+
+CODE = "src/loans.py\nLOAN_DAYS = 14\ndef renew(max_renewals): ...\nparser.add_argument('--dry-run')\n"
+
+
+@pytest.mark.parametrize(("before", "after"), [
+    ("Books are lent for 21 days.", "Books are lent for 14 days."),
+    ("Use `--dry` to try.", "Use `--dry-run` to try."),
+    ("Set `max_renewal`.", "Set `max_renewals`."),
+    ("Text\nUse `--old` too.", "Text"),
+    ("The libary is open.", "The library is open."),
+    ("See [loans](loans.py).", "See [loans](src/loans.py)."),
+])
+def test_a_document_may_be_corrected_to_what_the_code_shows(before, after):
+    assert unproven_text(before, after, CODE) is None
+
+
+@pytest.mark.parametrize(("before", "after"), [
+    ("- Refactored upload handling.", "- Refactored upload handling to include stricter image type validation."),
+    ("This repository contains fictional issues and releases for testing.", "This repository contains a missing CI workflow file for testing."),
+    ("Books are lent for 14 days.", "Books are lent for 30 days."),
+    ("Text\nA true sentence.", "Text"),
+    ("Hello.", "Hello. Licensed under the MIT license."),
+])
+def test_a_text_that_the_code_cannot_show_is_refused(before, after):
+    assert unproven_text(before, after, CODE)

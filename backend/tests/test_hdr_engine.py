@@ -248,3 +248,15 @@ def test_names_that_nothing_defines_are_found(code: str, names: set[str]) -> Non
 def test_no_file_of_this_app_is_flagged_by_mistake() -> None:
     root = Path(__file__).resolve().parents[1]
     assert not {str(path): found for path in root.joinpath("app").rglob("*.py") if (found := undefined(path.read_text(encoding="utf-8")))}
+
+
+def test_findings_about_the_whole_project_need_a_person(box) -> None:
+    engine = Engine(box[1], box[0], Scripted())
+    assert engine._known({"id": "MAINT-1", "type": "MAINTENANCE_CI", "title": "No CI workflow"})["category"] == "NEEDS_DECISION"
+
+
+def test_a_copy_inside_another_project_does_not_use_its_test_settings(box) -> None:
+    (box[0].parent / "pytest.ini").write_text("[pytest]\naddopts = --no-such-option\n")
+    engine = ready(box, Scripted())
+    engine.approve(["ISSUE-1"], True)
+    assert engine.fix("ISSUE-1")["status"] == "WAITING"
