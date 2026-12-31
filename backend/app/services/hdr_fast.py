@@ -23,7 +23,7 @@ SLIPS = 2  # unusable answers for each finding, such as an edit that does not fi
 CODE = re.compile(r"\.(?:py|[cm]?[jt]sx?|go|rs|java|rb|md|rst)$")
 SORT = schema(example=text(300), cause=text(400), category={"type": "string", "enum": [name for name in CATEGORIES if name != "DUPLICATE"]}, file="string", line="integer", change=text(400))
 EDITS = FIX["properties"]["edits"]
-BOTH = schema(example=text(300), cause=text(400), test_code="string", edits=EDITS, commit_message=text(150), risk=text(300))
+BOTH = schema(example=text(300), cause=text(400), test_code=text(3000), edits=EDITS, commit_message=text(150), risk=text(300))
 RIGHT = schema(rule=text(300, 10), steps=text(400, 10), right=text(120, 1), expects=text(120, 1), same="boolean")
 REVIEW = schema(asked=text(300), why=text(300), problem={"type": "string", "enum": ["none", "test", "fix"]})
 # How a test fails when the test itself is wrong. A report that names the same error is about the code.
@@ -197,7 +197,7 @@ cause: one short sentence that explains exactly that wrong result. Read the docs
 - cause, commit_message and risk: one short line each. risk: what could still go wrong."""
         both = f"""Fix this bug, and prove it with a new test.
 - example: the example from the finding, as "input, wrong result now, right result". Copy its numbers.
-- test_code: one whole pytest file with one or two short test functions. It must FAIL with the code as it is now and pass after your edits. Use exactly the example, with data in the form that the code and its docstrings use, and assert the right result. Import and call the real code. No mocks, no network.
+- test_code: one whole pytest file with one or two short test functions. It must FAIL with the code as it is now and pass after your edits. Use exactly the example, with data in the form that the code and its docstrings use, and assert the right result. Import and call the real code. No mocks, no network, no files that the test does not write itself, no comments.
 {rules}"""
         history: list[dict[str, str]] = []
         failed, slips, last, tried = 0, 0, "", set()
@@ -277,8 +277,8 @@ right: only the result of these steps, as a value.
 expects: only the value that the test asserts.
 same: true when right and expects are the same result. If the test expects what the finding complains about, or what the docstring rules out, it is false."""}], RIGHT)
         right, expects = (re.sub(r"\W+", "", str(seen[key])).lower() for key in ("right", "expects"))
-        if seen["same"] is True or not right or not expects or right == expects:
-            return ""  # a "no" counts only with two results that differ
+        if seen["same"] is True or not right or right == expects or not expects or expects not in re.sub(r"\W+", "", self.space.text(path)).lower():
+            return ""  # a "no" counts only with two results that differ, when the test really asserts one of them
         return f"The test expects the wrong result: {str(seen['expects'])[:120]}. The rule is: {str(seen['rule'])[:300]} Right would be: {str(seen['right'])[:120]}"
 
     def _look_again(self, item: dict[str, Any], failing: str) -> str:

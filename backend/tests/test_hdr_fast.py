@@ -75,7 +75,7 @@ def test_one_question_for_the_plan_two_for_the_fix(box) -> None:  # noqa: F811
     Quick(edits=[{"path": "tests/test_calc.py", "old": "    assert half(0) == 0", "new": "    pass"}]),
     Quick(reviews=["fix"]),
     Quick(reviews=["test"]),
-    Quick(right={"right": "2", "expects": "3"}),  # the test expects a wrong result
+    Quick(right={"right": "3", "expects": "2"}),  # the test expects a wrong result
     Quick(tests=[GOOD_TEST.replace("half(4)", "half([4])")]),  # crashes, although the finding reports a wrong result
 ])
 def test_two_failed_tries_end_without_a_change(box, model) -> None:  # noqa: F811

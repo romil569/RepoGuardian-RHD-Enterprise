@@ -193,9 +193,12 @@ def test_ollama_must_be_on_this_computer() -> None:
 def test_ollama_reply_is_read_and_stop_cuts_it_off() -> None:
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
-            self.rfile.read(int(self.headers["Content-Length"]))
+            asked = self.rfile.read(int(self.headers["Content-Length"]))
             self.send_response(200)
             self.end_headers()
+            if b"again and again" in asked:
+                self.wfile.write(b'{"error": "prediction aborted, token repeat limit reached"}\n')
+                return
             for part in ('{"a"', ": 1}"):
                 self.wfile.write(json.dumps({"message": {"content": part}}).encode() + b"\n")
                 self.wfile.flush()
@@ -211,6 +214,8 @@ def test_ollama_reply_is_read_and_stop_cuts_it_off() -> None:
         model = OllamaModel("m", f"http://127.0.0.1:{server.server_port}")
         messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
         assert model.ask(messages, LOOK, lambda: None) == {"a": 1} and model.stats["tokens"] == 5
+        with pytest.raises(ToolError, match="repeated itself"):  # a ToolError gives the model a second chance
+            model.ask([messages[0], {"role": "user", "content": "again and again"}], LOOK, lambda: None)
         with pytest.raises(EngineError, match="stopped"):
             model.ask(messages, LOOK, lambda: (_ for _ in ()).throw(EngineError("stopped")))
     finally:

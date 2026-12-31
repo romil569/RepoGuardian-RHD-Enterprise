@@ -89,6 +89,8 @@ class OllamaModel:
                 for line in response:
                     alive()
                     last = json.loads(line)
+                    if re.search(r"repeat limit", str(last.get("error") or "")):
+                        raise ToolError("The answer repeated itself and was stopped. Answer more briefly.")
                     if last.get("error"):
                         raise EngineError(f"Ollama stopped: {str(last['error'])[:200]}")
                     parts.append((last.get("message") or {}).get("content") or "")
