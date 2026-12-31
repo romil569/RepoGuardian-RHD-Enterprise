@@ -15,7 +15,7 @@ from pathlib import Path
 from posixpath import relpath
 from typing import Any
 
-from app.services.hdr_engine import CATEGORIES, FIX, REVIEW, SYSTEM, Engine, EngineError, Lost, Model, OllamaModel, doubted, module_of, one_line, schema, text
+from app.services.hdr_engine import CATEGORIES, FIX, REVIEW, SYSTEM, Engine, EngineError, Lost, Model, OllamaModel, doubted, in_short, module_of, one_line, schema, text
 from app.services.hdr_tools import ToolError, Workspace, is_doc, is_test
 
 PLAN_CODE, FIX_CODE = 6000, 9000  # characters of code in one question
@@ -237,7 +237,7 @@ cause: one short sentence that explains exactly that wrong result. Read the docs
             slips += not usable
             failed, last = failed + (usable or slips > SLIPS), problem
             history = [{"role": "assistant", "content": json.dumps(answer)}, {"role": "user", "content": f"{'Every test passes, but a second check doubts this change. If the doubt is right, give a better change. If it is wrong, give the same change again.' if problem.startswith('fix: ') else 'That did not work, and it was taken back:'}\n{problem[-1800:]}\n\n{'The test is fine. Give new edits against the original file.' if failing else 'Answer again with a corrected test and corrected edits.'}"}]
-        raise EngineError(f"Fast tried {self.tries} times without a proven fix. {last[-500:]}")
+        raise EngineError(f"Fast tried {self.tries} times without a proven fix. The last result: {in_short(last)}")
 
     def _shows_the_bug(self, item: dict[str, Any], entry: dict[str, Any], path: str, answer: dict[str, Any]) -> tuple[str | None, str]:
         """The output of the failing test, or what is wrong with it. Rules decide, because the reason is in the output."""

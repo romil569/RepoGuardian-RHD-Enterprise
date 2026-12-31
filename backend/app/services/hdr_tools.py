@@ -208,7 +208,7 @@ def unproven_text(before: str, after: str, code: str) -> str | None:
             fresh.remove(word)
     facts = [word for word in fresh if fact(word)]
     if wrong := [word for word in facts if not known(word)]:
-        return f"{', '.join(wrong[:4])} is not in the code"
+        return f"{', '.join(wrong[:4])} is not written like that in the code"
     if facts and len(fresh) - len(facts) <= 12:
         return None
     if not fresh and any(fact(word) and not known(word) for word in gone):

@@ -559,7 +559,7 @@ Fix the cause with the smallest change.
                 checked += 1
             self.space.undo()
             if f"Attempt {HDR.MAX_ATTEMPTS} of" in out:
-                raise EngineError(f"{HDR.MAX_ATTEMPTS} attempts failed. The last result: {out[-600:]}")
+                raise EngineError(f"{HDR.MAX_ATTEMPTS} attempts failed. The last result: {in_short(out)}")
             messages = [*messages[:2], {"role": "assistant", "content": json.dumps(answer)}, {"role": "user", "content": f"That did not work, and your edits were taken back:\n{out[-2500:]}\n\nThink again about the cause, then give all edits again, against the original file."}]
         raise EngineError("The model did not give an edit that could be made.")
 
@@ -584,7 +584,7 @@ Correct only the documentation, so that it matches the code. Check the right val
                 out = f"The edit was not made. {exc}"
             self.space.undo()
             messages = [*messages[:2], {"role": "assistant", "content": json.dumps(answer)}, {"role": "user", "content": f"{out[-1500:]}\n\nGive all edits again, against the original file."}]
-        raise EngineError(f"{HDR.MAX_ATTEMPTS} attempts failed. The last result: {out[-600:]}")
+        raise EngineError(f"{HDR.MAX_ATTEMPTS} attempts failed. The last result: {in_short(out)}")
 
     def _apply(self, answer: dict[str, Any], docs: bool) -> None:
         edits = answer["edits"] if isinstance(answer["edits"], list) else []
@@ -604,6 +604,13 @@ Correct only the documentation, so that it matches the code. Check the right val
         HDR.write(path, words)
         self.emit("waiting", {"id": name})
         return {"id": name, "status": "WAITING", "diff": out, **words[name]}
+
+
+def in_short(output: str) -> str:
+    """The lines of a test run or a refusal that say what went wrong, without the rest of the log."""
+    rows = [row.strip() for row in output.splitlines() if row.strip()]
+    errors = [re.sub(r"^E\s+", "", row) for row in rows if re.match(r"E\s+\S", row)]
+    return " ".join(errors[:2] or (rows if len(output) < 500 else rows[-1:]))[:400]
 
 
 def doubted(answer: dict[str, Any], why: str) -> dict[str, Any]:
