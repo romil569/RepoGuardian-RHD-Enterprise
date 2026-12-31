@@ -54,6 +54,15 @@ def installed_models() -> list[dict[str, Any]]:
     return found
 
 
+def on_graphics_card(name: str) -> int | None:
+    """How much of the loaded model is on the graphics card, in percent. The rest runs on the processor, which is much slower."""
+    try:
+        row = next(row for row in ollama("/api/ps").get("models") or [] if row.get("name") == name)
+        return round(100 * int(row["size_vram"]) / int(row["size"]))
+    except (OSError, ValueError, KeyError, TypeError, StopIteration, ZeroDivisionError):
+        return None
+
+
 def careful_model(now: str) -> str:
     """The more accurate model when it is installed. Otherwise Careful works more slowly with the present one."""
     return FIXES_WITH if any(row["name"] == FIXES_WITH for row in installed_models()) else now

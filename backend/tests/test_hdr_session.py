@@ -348,3 +348,10 @@ def test_careful_is_offered_once(desk) -> None:
     assert view["phase"] == "gaveup" and view["careful"] is None
     desk.do("careful", status=409)
     assert desk.untouched()
+
+
+@pytest.mark.parametrize(("share", "warned"), [(63, True), (100, False), (None, False)])
+def test_a_crowded_graphics_card_is_explained(desk, share, warned) -> None:
+    desk.patch.setattr(hdr_setup, "on_graphics_card", lambda name: share)
+    view = desk.connect(speed="fast")
+    assert any("Only 63% of the model" in text for text in view["warnings"]) is warned

@@ -141,6 +141,10 @@ class Session:
             self._check("model", "asking")
             self._ask_model()
             self._check("model", "ok", f"{self.model} answered")
+            share = hdr_setup.on_graphics_card(self.model)
+            self.warnings = [text for text in self.warnings if not text.startswith("Only ")]
+            if share is not None and 0 < share < 80:
+                self.warnings.append(f"Only {share}% of the model fits on the graphics card now, so HDR is slower. Another program may be using the card. Close it, or choose a smaller model.")
         except Refused as exc:
             self._check(exc.check, "failed", exc.reason)
             with self.lock:
