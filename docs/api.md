@@ -10,8 +10,15 @@ The full description, with all fields, is at `/docs` on a running API. When `API
 | Repositories | `GET /api/repositories`, `GET` and `DELETE /api/repositories/{id}` | List, read, remove |
 | | `GET /api/repositories/{id}/issues`, `/pull-requests`, `/releases` | Rated lists |
 | | `GET /api/repositories/{id}/health`, `/readiness`, `/maintenance`, `/activity`, `/brief/weekly` | Assessments |
-| | `GET /api/repositories/{id}/report.md` | Report as Markdown |
-| | `POST /api/repositories/{id}/search` | Search |
+| Report | `GET /api/repositories/{id}/report`, `/report.md` | The labelled report, as data or Markdown |
+| | `GET /api/reports`, `/api/reports/{id}`, `/api/reports/{id}/export` | Saved reports, one report, a file to share |
+| | `POST /api/reports/import`, `DELETE /api/reports/{id}` | Read a report file, remove a saved report |
+| HDR | `GET /api/repositories/{id}/hdr`, `PATCH /hdr/mode`, `POST /hdr/handoff` | Results, mode, make the handoff file |
+| | `GET /api/repositories/{id}/hdr/setup`, `POST /hdr/clone` | What this computer has, get a copy of the repository |
+| | `GET`, `POST`, `DELETE /api/repositories/{id}/hdr/session` | State, connect, disconnect |
+| | `POST /hdr/session/approve`, `/commit`, `/stop`, `/undo`, `/redo`, `/next`, `/again`, `/read-more` | Steer the run. A commit needs the checksum of the change that was shown |
+| | `GET /api/repositories/{id}/hdr/report.md` | The fix report |
+| Search | `POST /api/repositories/{id}/search` | Search |
 | Code | `GET /api/v5/repositories/{id}/architecture` | Parts and their imports |
 | Questions | `POST /api/rhd/query` | Answer with sources |
 | | `GET /api/v5/conversations`, `GET`, `PATCH`, `DELETE` with an id | Conversations |

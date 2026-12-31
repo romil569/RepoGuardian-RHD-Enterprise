@@ -158,7 +158,7 @@ def _health(db: Session, out: ReportBuilder) -> None:
         if present:
             out.add("health", FACT, f"The source has {', '.join(names[key] for key in present)}.", *[file_ref(repo, str(hygiene[key])) for key in present])
         if missing := [names[key] for key in names if key not in present]:
-            out.add("health", FACT, f"No file for {', '.join(name.removeprefix('a ') for name in missing)} was found in the source. An organization can share such files from another repository.", out.page("Files", f"tree/{(repo.profile or {}).get('head_sha') or repo.default_branch}"))
+            out.add("health", INTERPRETATION, f"No file for {', '.join(name.removeprefix('a ') for name in missing)} was found in the usual places. It may exist under another name, or the organization may share one from another repository.", out.page("Files", f"tree/{(repo.profile or {}).get('head_sha') or repo.default_branch}"))
     if health["overall_score"] is not None:
         weakest = min(health["dimension_scores"].items(), key=lambda item: item[1])
         out.add("health", INTERPRETATION, f"Overall health is {words(health['health_state'])}, {health['overall_score']} out of 100. The weakest part is \"{PARTS[weakest[0]]}\", {weakest[1]} out of 100. The score is a plain average of fixed checks.")
@@ -286,7 +286,8 @@ def _files(db: Session, out: ReportBuilder) -> None:
     for item in maintenance_review(db, out.repo.id)["findings"]:
         if item["area"] == "Structure" or "comment" in str(item["title"]):
             title = str(item["title"]).replace("of modules import each other", "of directories have files that import each other").replace("in the source", "in the program files that were read")
-            out.add("files", FACT, f"{title}: {str(item['detail']).rstrip('.')}.", *item["evidence"][:4])
+            # Counting imports needs guesses about how a project resolves names, so it is not called a fact.
+            out.add("files", INTERPRETATION if title.startswith("Some files are imported") else FACT, f"{title}: {str(item['detail']).rstrip('.')}.", *item["evidence"][:4])
     loose: dict[str, str] = {}
     for manifest in (out.repo.profile or {}).get("manifests") or []:
         for item in manifest["dependencies"]:

@@ -63,6 +63,27 @@ What was right and what was not:
 - "Which file handles X?" sometimes puts the right file second or lower.
 - Items can be missed. In `expressjs/express`, two problems tied to version 5 were not found.
 
+## The health report: facts and possible statements
+
+On 30 and 31 December 2026 every statement of 15 reports was checked against GitHub's own data and the source at the same commit. Each round used five repositories that the app had never seen, and rules that were frozen before the scan. After each round the causes of the errors were fixed, so no repository was used twice.
+
+| Round | Repositories | "Fact" correct | "Possible" correct | Left out as too weak |
+| --- | --- | ---: | ---: | ---: |
+| 1 | click, commander.js, fd, cobra, sinatra | 69 of 73 (94.5%) | 34 of 55 (62%) | 9 |
+| 2 | axios, ripgrep, gin, jekyll, rich | 66 of 73 (90.4%) | 60 of 79 (76%) | 44 |
+| 3 | typer, Chart.js, clap, chi, rack | 65 of 71 (91.5%) | 41 of 52 (79%) | 35 |
+| Together | 15 repositories | **200 of 217 (92.2%)** | **135 of 186 (72.6%)** | 88 |
+
+**The goal of 95% correct facts was not reached in any round.** All 6 wrong facts of round 3 were of two kinds: how many files import a file (3), and which files a project does not have (3). Both kinds now carry the label "interpretation" and count as possible. The other 64 facts of round 3 were correct. No new repository was checked after this change, so there is no measured number for the version you use now.
+
+"Possible" statements are judgments, and about 1 in 4 is wrong. The most frequent error is calling two issues similar when they are different problems.
+
+One reader marked all statements: the AI agent that wrote the rules. The maintainers did not check them.
+
+## Fixing bugs with HDR and a local model
+
+`qwen3.5:9b` through Ollama corrected 6 of 10 bugs in a small test repository made for this purpose. See [hdr.md](hdr.md).
+
 ## Feedback from maintainers
 
 `POST /api/investigations/{id}/feedback` stores corrections. `GET /api/repositories/{id}/evaluation` reports agreement once there are three labels, and says `INSUFFICIENT_LABELED_DATA` before that. This is the way to get numbers for your own repositories.

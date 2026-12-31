@@ -16,6 +16,12 @@ from app.services.triage import open_triage
 OK, ATTENTION, BLOCKER, UNKNOWN = "OK", "ATTENTION", "BLOCKER", "UNKNOWN"
 
 
+def hub_name(path: str) -> str:
+    """Go imports a folder, not a file, so the folder is named."""
+    folder = path.rpartition("/")[0]
+    return f"the Go package {folder or 'in the root folder'}" if path.endswith(".go") else path
+
+
 def _are(rows: list, noun: str) -> str:
     return f"1 {noun} is" if len(rows) == 1 else f"{len(rows)} {noun}s are"
 
@@ -128,7 +134,7 @@ def maintenance_review(db: Session, repository_id: int) -> dict[str, object]:
             add("Structure", "LOW", f"{'At least ' if len(large) == 8 and 'long_files' not in profile else ''}{long} source file{'s are' if long != 1 else ' is'} longer than 600 lines, not counting tests, type declarations and generated code", "; ".join(f"{item['path']} ({item['lines']} lines)" for item in large[:4]), "Split these when you next change them.", [file_ref(repo, item["path"]) for item in large])
         hubs = [item for item in profile.get("most_imported") or [] if item["imported_by"] >= 8]
         if hubs:
-            add("Structure", "LOW", "Some files are imported from many places", "; ".join(f"{item['path']} (imported by {'at least ' if profile.get('too_large_to_read') else ''}{item['imported_by']} file{'s' if item['imported_by'] != 1 else ''})" for item in hubs[:4]), "Give changes to these files extra review and good tests.", [file_ref(repo, item["path"]) for item in hubs])
+            add("Structure", "LOW", "Some files are imported from many places", "; ".join(f"{hub_name(item['path'])} (imported by {'at least ' if profile.get('too_large_to_read') or profile.get('limited') else ''}{item['imported_by']} file{'s' if item['imported_by'] != 1 else ''})" for item in hubs[:4]), "Give changes to these files extra review and good tests.", [file_ref(repo, item["path"]) for item in hubs])
         todos = profile.get("todos") or {}
         if todos.get("count"):
             add("Quality", "LOW", f"{todos['count']} TODO, FIXME, XXX or HACK comment{'s' if todos['count'] != 1 else ''} in the source", "; ".join(item["text"] or item["kind"] for item in todos["examples"][:3]), "Turn the ones that matter into issues.", [file_ref(repo, item["path"], item["line"]) for item in todos["examples"]])

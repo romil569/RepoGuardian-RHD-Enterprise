@@ -35,7 +35,7 @@ MANIFEST_NAMES = {"package.json", "requirements.txt", "pyproject.toml", "go.mod"
 SKIPPED_PARTS = IGNORED_DIRS | {"third_party", ".next", "target", "out", "generated", "__snapshots__", "site-packages"}
 SKIPPED_FILES = re.compile(r"(?:\.min\.(?:js|css)|\.d\.ts|\.lock|-lock\.(?:json|yaml)|\.map|_pb2\.py|\.pb\.go)$", re.I)
 TEST_RE = re.compile(r"(?:^|/)(?:tests?|__tests__|specs?|e2e|testdata|fixtures?)(?:/|$)|(?:^|/)test_[^/]+$|[._](?:test|spec)\.[a-z]+$|\.test-d\.ts$|_test\.(?:go|py)$", re.I)
-EXAMPLE_RE = re.compile(r"(?:^|/)(?:examples?|samples?|demos?)/", re.I)
+EXAMPLE_RE = re.compile(r"(?:^|/)_?(?:examples?|samples?|demos?)/", re.I)
 SENSITIVE_FILE = re.compile(r"(?:^|/)(?:\.env(?:\.(?:local|production|prod))?|id_rsa|id_ed25519|[^/]+\.(?:pem|key|p12|pfx|keystore))$", re.I)
 SPECIFIC_SECRETS = [(name, pattern) for name, pattern in SECRET_PATTERNS if name not in {"generic_api_key", "url_credentials", "jwt"}]
 REQUIREMENTS_FILE = re.compile(r"^requirements[\w.-]*\.txt$")
@@ -297,10 +297,10 @@ def _hygiene(paths: list[str]) -> dict[str, str | None]:
 
     return {
         "readme": first(r"^readme(?:\.\w+)?$"),
-        "license": first(r"^(?:un)?(?:licen[cs]es?|copying)(?:[-_.][\w.-]+)?$|^licenses/"),
-        "contributing": first(r"^(?:\.github/|docs/)?contributing\.\w+$"),
-        "security_policy": first(r"^(?:\.github/|docs/)?security\.\w+$"),
-        "changelog": first(r"^(?:docs/)?(?:changelog|changes|history|releases)(?:\.\w+)?$"),
+        "license": first(r"^(?:[\w.]+[-_])?(?:un)?(?:licen[cs]es?|copying)(?:[-_.][\w.-]+)?$|^licenses/"),
+        "contributing": first(r"^(?:\.github/|docs/(?:[\w-]+/)*)?contributing(?:\.\w+)?$"),
+        "security_policy": first(r"^(?:\.github/|docs/(?:[\w-]+/)*)?security(?:\.\w+)?$"),
+        "changelog": first(r"^(?:docs/(?:[\w-]+/)*)?(?:changelog|changes|history|releases|release[-_]?notes|news)(?:\.\w+)?$"),
         "ci": first(r"^\.github/workflows/.+\.ya?ml$|^\.gitlab-ci\.yml$|^\.circleci/|^azure-pipelines\.yml$|^Jenkinsfile$"),
         "tests": next((path for path in paths if TEST_RE.search(path) and language_of(path)), None),
     }

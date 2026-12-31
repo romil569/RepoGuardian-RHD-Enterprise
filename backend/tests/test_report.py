@@ -17,6 +17,19 @@ from app.services.report import SCHEMA, build_report
 LABELS = {"fact", "interpretation", "hypothesis", "unknown"}
 
 
+@pytest.mark.parametrize(("path", "key"), [("MIT-LICENSE", "license"), ("docs/developers/contributing.md", "contributing"), ("docs/release-notes.md", "changelog"), ("CONTRIBUTING", "contributing")])
+def test_project_files_under_less_common_names_are_found(path, key):
+    from app.services.source_analysis import _hygiene
+
+    assert _hygiene([path])[key] == path and _hygiene(["src/release_notes.py", "src/mit-license/view.py"])[key] is None
+
+
+def test_import_counts_do_not_claim_more_than_was_read():
+    from app.services.assessments import hub_name
+
+    assert hub_name("middleware/basic_auth.go") == "the Go package middleware" and hub_name("src/a.ts") == "src/a.ts"
+
+
 def analyze(api):
     started = api.post("/api/v5/repositories/analyze", json={"repository": FULL_NAME}).json()
     for _ in range(100):
