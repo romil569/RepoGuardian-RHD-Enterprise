@@ -30,7 +30,7 @@ from app.services.indexing import SOURCE_TYPES, build_document, clear_documents
 from app.services.security_intelligence import SECRET_PATTERNS
 
 CHUNK_LINES = 60
-DOC_EXTENSIONS = {".md", ".mdx", ".rst", ".txt"}
+DOC_EXTENSIONS = {".md", ".markdown", ".mdx", ".rst", ".txt"}
 MANIFEST_NAMES = {"package.json", "requirements.txt", "pyproject.toml", "go.mod", "cargo.toml", "pom.xml", "build.gradle", "gemfile", "composer.json", "dockerfile", "docker-compose.yml", "docker-compose.yaml", "vercel.json", "makefile"}
 SKIPPED_PARTS = IGNORED_DIRS | {"third_party", ".next", "target", "out", "generated", "__snapshots__", "site-packages"}
 SKIPPED_FILES = re.compile(r"(?:\.min\.(?:js|css)|\.d\.ts|\.lock|-lock\.(?:json|yaml)|\.map|_pb2\.py|\.pb\.go)$", re.I)
@@ -155,7 +155,7 @@ def analyze_repository_source(db: Session, repository_id: int, github: GitHubRes
     blobs = [entry for entry in tree["entries"] if entry.get("type") == "blob"]
     candidates = sorted((str(entry["path"]) for entry in blobs if _wanted(entry)), key=_rank)
     texts = read_sources(github, repo.full_name, ref, candidates[: settings.max_source_files_read]) if candidates else {}
-    profile = build_profile(blobs, texts)
+    profile = build_profile(blobs, texts, repo.name)
     profile |= {"head_sha": ref if heads else None, "tree_truncated_by_github": tree["truncated"], "files_eligible": len(candidates), "files_read": len(texts), "limited": len(texts) < len(candidates)}
     symbols = _index_sources(db, repo, ref, texts)
     repo.profile = profile
@@ -206,7 +206,7 @@ def source_id_for(key: str) -> int:
     return int(hashlib.sha256(key.encode("utf-8")).hexdigest()[:8], 16) % 2_147_483_647
 
 
-def build_profile(blobs: list[dict[str, Any]], texts: dict[str, str]) -> dict[str, Any]:
+def build_profile(blobs: list[dict[str, Any]], texts: dict[str, str], name: str = "") -> dict[str, Any]:
     paths = [str(entry["path"]) for entry in blobs]
     kept = [path for path in paths if not _skipped(path)]
     languages: dict[str, list[int]] = defaultdict(lambda: [0, 0])
@@ -224,7 +224,7 @@ def build_profile(blobs: list[dict[str, Any]], texts: dict[str, str]) -> dict[st
         "files_total": len(paths),
         "languages": [{"name": name, "files": files, "bytes": size} for name, (files, size) in sorted(languages.items(), key=lambda item: -item[1][1])][:8],
         "directories": _directories(kept),
-        "summary": _readme_summary(texts),
+        "summary": _readme_summary(texts, name),
         "entry_points": _entry_points(kept),
         "manifests": manifests,
         "technologies": _technologies(manifests, paths),
@@ -234,7 +234,9 @@ def build_profile(blobs: list[dict[str, Any]], texts: dict[str, str]) -> dict[st
         "edges": edges,
         "cycles": cycles,
         "most_imported": [{"path": path, "imported_by": count} for path, count in dependents.most_common(8) if count >= 2],
-        "largest_files": _largest_files(texts),
+        "largest_files": _largest_files(texts)[:8],
+        "long_files": sum(item["lines"] > 600 for item in _largest_files(texts)),
+        "too_large_to_read": sum(bool(language_of(str(entry["path"]))) and not _skipped(str(entry["path"])) and int(entry.get("size") or 0) > settings.max_code_file_bytes for entry in blobs),
         "todos": _todos(texts),
         "secret_findings": _secret_findings(paths, texts),
     }
@@ -249,28 +251,38 @@ def _directories(paths: list[str]) -> list[dict[str, Any]]:
     return [{"path": path, "files": count, "role": role_for(path)} for path, count in sorted(counts.items(), key=lambda item: (item[0].count("/"), -item[1]))][:60]
 
 
-def _readme_summary(texts: dict[str, str]) -> dict[str, Any] | None:
-    """The README's own first descriptive paragraph, quoted with its line number."""
-    readmes = sorted((path for path in texts if PurePosixPath(path).name.lower().startswith("readme")), key=lambda path: (path.count("/"), path))
-    if not readmes:
-        return None
-    path, paragraph, start, fenced = readmes[0], [], 0, False
-    for number, raw in enumerate(texts[path].splitlines(), start=1):
+# Headings, lists, tables, images, HTML, quotes, link definitions and attributes of a tag that spans several lines.
+NOT_PROSE = re.compile(r"#|!\[|\[!\[|<|\||---|===|- |\* |>|\.\.|==|\[[^\]]+\]:\s|[\w-]+=[\"']|/?>$")
+
+
+def _readme_summary(texts: dict[str, str], name: str = "") -> dict[str, Any] | None:
+    """The README's first paragraph that names the project, quoted with its line number, or else its first paragraph."""
+    readmes = sorted((path for path in texts if PurePosixPath(path).name.lower().startswith("readme")), key=lambda path: (path.count("/"), len(path), path))
+    if not readmes or "/" in readmes[0]:
+        return None  # a README in a folder describes that folder
+    found: list[tuple[int, str]] = []
+    paragraph: list[str] = []
+    start, fenced, inside_tag = 0, False, False
+    for number, raw in enumerate([*texts[readmes[0]].splitlines()[:1500], ""], start=1):
         line = raw.strip()
         if line.startswith("```"):
             fenced = not fenced
             continue
-        noise = fenced or not line or line.startswith(("#", "![", "[![", "<", "|", "---", "===", "- ", "* ", ">", "..", "=="))
-        if noise:
+        inside_tag = line.rfind("<") > line.rfind(">") or (inside_tag and ">" not in line)
+        if inside_tag or fenced or not line or NOT_PROSE.match(line):
             if len(" ".join(paragraph)) >= 60:
-                break
+                found.append((start, re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", " ".join(paragraph))))
             paragraph = []
             continue
         if not paragraph:
             start = number
         paragraph.append(line)
-    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", " ".join(paragraph))
-    return {"text": text[:600], "path": path, "line": start} if len(text) >= 30 else None
+    word = re.sub(r"[^a-z0-9]", "", re.sub(r"[.-]?(?:js|py|rs|rb|go)$", "", name.lower()))
+    names = [item for item in found if word and word in re.sub(r"[^a-z0-9]", "", item[1].lower())]
+    if not found:
+        return None
+    start, text = (names or found)[0]
+    return {"text": text[:600], "path": readmes[0], "line": start, "names_project": bool(names)}
 
 
 def _entry_points(paths: list[str]) -> list[str]:
@@ -328,7 +340,7 @@ def parse_manifests(texts: dict[str, str]) -> list[dict[str, Any]]:
             elif name == "cargo.toml":
                 ecosystem, data = "crates.io", tomllib.loads(text)
                 for section, dev in (("dependencies", False), ("dev-dependencies", True)):
-                    dependencies += [_dependency(key, value if isinstance(value, str) else str(value.get("version", "")), dev) for key, value in (data.get(section) or {}).items() if isinstance(value, (str, dict))]
+                    dependencies += [_dependency(key, value if isinstance(value, str) else str(value.get("version", "")), dev) for key, value in (data.get(section) or {}).items() if isinstance(value, str) or (isinstance(value, dict) and value.get("version"))]
             else:
                 continue
         except (ValueError, AttributeError, TypeError):
@@ -360,7 +372,7 @@ def _technologies(manifests: list[dict[str, Any]], paths: list[str]) -> list[dic
 
 def _largest_files(texts: dict[str, str]) -> list[dict[str, Any]]:
     rows = [{"path": path, "lines": len(text.splitlines())} for path, text in texts.items() if language_of(path) and not TEST_RE.search(path)]
-    return sorted(rows, key=lambda item: -item["lines"])[:8]
+    return sorted(rows, key=lambda item: -item["lines"])
 
 
 def _todos(texts: dict[str, str]) -> dict[str, Any]:

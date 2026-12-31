@@ -55,14 +55,14 @@ NEGATION = re.compile(r"\b(?:no|not|without|never|isn't|not a|no real)\b[^.!?\n]
 # Wording that ties a problem to an update. A bare number is not enough: "in 0.60 seconds" and "TLS 1.3" are no releases.
 RELEASE_WORDING = re.compile(
     r"\bafter\b[^.!?\n]{0,25}\b(?:update|updating|updated|upgrade|upgrading|upgraded|release)\b(?!\s+(?:to|of|on|in)\s+(?:the|our|my|their|an?)\s+(?!latest|new|newer|newest|last|current|version|release))"
-    r"|\bsince\s+(?:(?:the|an?|my|our|i|we|last|latest|recent|newest)\s+){0,3}(?:update|updating|updated|upgrade|upgrading|upgraded|release)\b"
+    r"|\bsince\s+(?:(?:the|an?|my|our|i|we|last|latest|recent|newest)\s+){0,3}(?:update|updating|updated|upgrade|upgrading|upgraded|release(?!\s+of))\b"
     r"|\b(?:when|by|from|following|on)\s+(?:(?:i|we|an|the)\s+)?(?:updating|upgrading|upgrade)\b"
     r"|\b(?:started|began|broken?|fails?|failing)\s+(?:right\s+)?after\b(?!\s+(?:an?|the)\s+(?:upgrade|update)\s+(?:to|of|on)\b)"
     r"|\b(?:after|since)\s+(?:the\s+)?(?:version\s+|v)\d+\.\d+"
     r"|\b(?:stopped working|(?:an?|this|possible|performance)\s+regression(?!\s+(?:tests?|coverage|suite))|regression(?:\s+(?:since|from|introduced|after)|\s*:)|regressed|used to work|no longer works?)\b",
     re.I,
 )
-VERSION_CONTEXT = re.compile(r"(?:(?:(?<=\s)>|\b(?:newer|later|higher) than|\babove)\s*(?:version\s+)?|\b(?:after|since|from|in|starting with|introduced in|broke(?:n)? (?:in|by)|as of)\s+(?:(?:the|version|release|upgrading to|updating to|requests|package)\s+){0,3})v?(\d+\.\d+(?:\.\d+)?)\b(?!\s*(?:s|ms|sec|seconds?|minutes?|%|x|mb|gb|kb)\b)", re.I)
+VERSION_CONTEXT = re.compile(r"(?:(?:(?<=\s)>|\b(?:newer|later|higher) than|\babove)\s*(?:version\s+)?|\b(?:after|since|from|in|starting with|introduced in|broke(?:n)? (?:in|by)|as of)\s+(?:(?:the|version|release|upgrading to|updating to|requests|package)\s+){0,3})v?(\d+\.\d+(?:\.\d+)?)\b(?!\s+(?:to|through|up to)\s+v?\d)(?!\s*(?:s|ms|sec|seconds?|minutes?|%|x|mb|gb|kb)\b)", re.I)
 FENCED = re.compile(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)", re.S)
 PRIORITY_LABEL = re.compile(r"\b(?:p0|p1|critical|blocker|urgent|high[- ]?priority|priority[:/ -]*(?:high|critical))\b", re.I)
 
@@ -331,7 +331,7 @@ def mentions_release(issue: Issue, releases: Iterable[Release] = ()) -> bool:
 
 
 # "Neither is a regression" and "fixing this would cause a regression" do not report one.
-NO_REGRESSION = re.compile(r"\b(?:neither|not|no|never|isn't|without|would|could|might|cause|causing|avoid|prevent|risk)\b[^.!?\n]{0,30}$", re.I)
+NO_REGRESSION = re.compile(r"\b(?:neither|not|no|never|isn't|without|would|could|might|cause|causing|avoid|prevent|risk|as)\b[^.!?\n]{0,30}$", re.I)
 KNOWN_GOOD = re.compile(r"(?<!stopped )(?<!not )(?<!longer )\b(?:work(?:s|ed|ing)?|fine|ok(?:ay)?|good|revert\w*|roll\w* back|downgrad\w*|last working|before|until|prior to)\b(?:(?!\b(?:but|after|since|broke|stopped|fails?|then)\b)[^.!?;\n]){0,30}$", re.I)
 
 

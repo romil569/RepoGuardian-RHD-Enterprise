@@ -91,6 +91,7 @@ class ReportBuilder:
 REASONS = {"affects users": "looks like a bug"}
 DOCS_TITLE = re.compile(r"^docs?\b|\btypos?\b", re.I)
 DOCS_PATH = re.compile(r"\.(?:md|rst|txt|adoc)$|^docs?/", re.I)
+REQUEST = re.compile(r"^\W*(?:feature|request|proposal|enhancement)\b|\bfeature request\b|\?\s*$", re.I)  # asks for something new, or asks a question
 DECORATION = re.compile(r"[*=~#_-]{4,}|[*`]")
 
 
@@ -123,7 +124,7 @@ def _overview(db: Session, out: ReportBuilder) -> None:
     if repo.description:
         out.add("overview", FACT, f"GitHub describes it as \"{repo.description.rstrip('.')}\".")
     summary = profile.get("summary")
-    opening = " ".join(DECORATION.sub(" ", summary["text"]).split()) if summary else ""
+    opening = " ".join(DECORATION.sub(" ", summary["text"]).split()) if summary and summary.get("names_project", True) else ""
     if len(re.findall(r" [·•|] ", opening)) >= 2:
         opening = ""  # a row of links, not a description
     if opening and opening.strip(" .").lower() != (repo.description or "").strip(" .").lower():
@@ -179,6 +180,8 @@ def _priorities(db: Session, out: ReportBuilder) -> list[dict[str, Any]]:
             if item["priority"] == "MEDIUM":
                 continue
         reasons = [reason for reason in reasons if reason != "missing details"]  # lowers the priority, so it is no reason for it
+        if item["affected"]["type"] != "pull_request" and REQUEST.search(str(item["affected"]["title"])):
+            continue
         if item["priority"] == "LOW" or not reasons or (item["priority"] == "MEDIUM" and reasons == ["looks like a bug"]):
             continue  # true of most open issues
         if item["affected"]["number"] not in weak:
@@ -202,7 +205,7 @@ def _incomplete(db: Session, out: ReportBuilder) -> None:
     for item in sorted(rows, key=lambda row: not row.completeness.get("waiting_label")):
         if label := item.completeness.get("waiting_label"):
             out.add("incomplete", FACT, f"Issue #{item.number} \"{item.title}\" carries the label \"{label}\".", item.evidence())
-        elif item.category != "BUG" or re.search(r"#\d+", bodies[item.issue_id] or ""):
+        elif item.category != "BUG" or REQUEST.search(item.title) or re.search(r"#\d+", bodies[item.issue_id] or ""):
             out.omit("missing details in a short issue that is not clearly a bug report")
         else:
             out.add("incomplete", INTERPRETATION, f"Issue #{item.number} \"{item.title}\" seems to lack: {', '.join(item.completeness['missing_information'])}.", item.evidence())
@@ -219,7 +222,7 @@ def _duplicates(db: Session, out: ReportBuilder) -> None:
         inside = {item["source_id"] for item in members}
         links: list[Any] = [link for number in inside for link in list(triage[number].duplicates["duplicate_candidates"]) if link["candidate_issue_id"] in inside]  # type: ignore[call-overload]
         # Reports about the same function share its name. The rest of the text or the whole title has to agree as well.
-        if not any(link["semantic_similarity"] >= 0.5 or link["keyword_overlap"] >= 0.7 for link in links):
+        if not any((link["semantic_similarity"] >= 0.5 and link["final_duplicate_score"] >= 0.7) or link["keyword_overlap"] >= 0.7 for link in links):
             out.omit("possible duplicates that share only a few words")
             continue
         # Somebody who files two reports with different titles sees two problems.
@@ -258,7 +261,7 @@ def _release(db: Session, out: ReportBuilder) -> None:
     else:
         out.add("release", FACT, "It has no published GitHub releases.", out.page("Releases", "releases"))
     for item in open_triage(db, out.repo.id):
-        if item.release["regression_state"] != "NO_RELEASE_CORRELATION" and item.category in {"BUG", "PERFORMANCE", "SECURITY_RELATED"}:
+        if item.release["regression_state"] != "NO_RELEASE_CORRELATION" and item.category in {"BUG", "PERFORMANCE", "SECURITY_RELATED"} and not REQUEST.search(item.title):
             out.add("release", HYPOTHESIS, f"Issue #{item.number} \"{item.title}\" may be about something that worked before or that came with a release.", item.evidence())
     out.add("unknown", UNKNOWN, "Whether the latest build and its tests pass. CI results were not read.")
 

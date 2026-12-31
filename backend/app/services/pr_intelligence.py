@@ -17,6 +17,7 @@ from app.services.source_analysis import EXAMPLE_RE, TEST_RE, language_of, role_
 
 BASE_RISK = 0.1
 # (area, weight, path pattern, wording pattern, plain description)
+LOCK_FILE = re.compile(r"(?:^|/)(?:[\w.-]*[.-]lock(?:\.\w+)?|pnpm-lock\.yaml|go\.sum|npm-shrinkwrap\.json)$", re.I)  # written by a tool
 AREAS: tuple[tuple[str, float, re.Pattern[str], re.Pattern[str]], ...] = tuple(
     (name, weight, re.compile(path, re.I), re.compile(words, re.I))
     for name, weight, path, words in (
@@ -68,10 +69,10 @@ def _factors(pr: PullRequest, repo: Repository | None) -> tuple[list[dict[str, o
             factors.append({"reason": f"changes {name}", "weight": weight, "basis": "files", "files": matched[:5]})
     # GitHub lists at most 300 files here, so a longer change is only known to be that large.
     size = f"{'at least ' if len(paths) >= 300 else ''}{sum(int(item.get('additions') or 0) + int(item.get('deletions') or 0) for item in pr.files)} lines in {len(paths)}{' or more' if len(paths) >= 300 else ''} files"
-    lines = sum(int(item.get("additions") or 0) + int(item.get("deletions") or 0) for item in pr.files)
+    lines = sum(int(item.get("additions") or 0) + int(item.get("deletions") or 0) for item in pr.files if not LOCK_FILE.search(str(item.get("path"))))
     if lines > 1000 or len(paths) > 40:
         factors.append({"reason": f"very large change ({size})", "weight": 0.25, "basis": "size"})
-    elif lines > 300 or len(paths) > 15:
+    elif lines > 300 or (len(paths) > 15 and lines > 100):
         factors.append({"reason": f"large change ({size})", "weight": 0.12, "basis": "size"})
     code = [path for path in paths if language_of(path) and not TEST_RE.search(path)]
     if code and not any(TEST_RE.search(path) for path in paths):

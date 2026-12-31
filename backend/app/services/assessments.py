@@ -122,12 +122,13 @@ def maintenance_review(db: Session, repository_id: int) -> dict[str, object]:
         if cycles:
             edges = [edge for edge in profile.get("edges") or [] if sorted([edge["source"], edge["target"]]) in [sorted(pair) for pair in cycles]]
             add("Structure", "MEDIUM", f"{len(cycles)} pair{'s' if len(cycles) != 1 else ''} of modules import each other", "; ".join(f"{left} and {right}" for left, right in cycles[:4]), "Move the shared code into one place so the dependency goes one way.", [file_ref(repo, example["from"]) for edge in edges for example in edge.get("examples", [])[:1]])
-        large = [item for item in profile.get("largest_files") or [] if item["lines"] >= 600]
+        large = [item for item in profile.get("largest_files") or [] if item["lines"] > 600]
+        long = max(len(large), int(profile.get("long_files") or 0))
         if large:
-            add("Structure", "LOW", f"{len(large)} source file{'s are' if len(large) != 1 else ' is'} longer than 600 lines, not counting tests", "; ".join(f"{item['path']} ({item['lines']} lines)" for item in large[:4]), "Split these when you next change them.", [file_ref(repo, item["path"]) for item in large])
+            add("Structure", "LOW", f"{'At least ' if len(large) == 8 and 'long_files' not in profile else ''}{long} source file{'s are' if long != 1 else ' is'} longer than 600 lines, not counting tests, type declarations and generated code", "; ".join(f"{item['path']} ({item['lines']} lines)" for item in large[:4]), "Split these when you next change them.", [file_ref(repo, item["path"]) for item in large])
         hubs = [item for item in profile.get("most_imported") or [] if item["imported_by"] >= 8]
         if hubs:
-            add("Structure", "LOW", "Some files are imported from many places", "; ".join(f"{item['path']} (imported by {item['imported_by']} file{'s' if item['imported_by'] != 1 else ''})" for item in hubs[:4]), "Give changes to these files extra review and good tests.", [file_ref(repo, item["path"]) for item in hubs])
+            add("Structure", "LOW", "Some files are imported from many places", "; ".join(f"{item['path']} (imported by {'at least ' if profile.get('too_large_to_read') else ''}{item['imported_by']} file{'s' if item['imported_by'] != 1 else ''})" for item in hubs[:4]), "Give changes to these files extra review and good tests.", [file_ref(repo, item["path"]) for item in hubs])
         todos = profile.get("todos") or {}
         if todos.get("count"):
             add("Quality", "LOW", f"{todos['count']} TODO, FIXME, XXX or HACK comment{'s' if todos['count'] != 1 else ''} in the source", "; ".join(item["text"] or item["kind"] for item in todos["examples"][:3]), "Turn the ones that matter into issues.", [file_ref(repo, item["path"], item["line"]) for item in todos["examples"]])

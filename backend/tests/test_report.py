@@ -135,6 +135,33 @@ def test_reply_speed_ignores_issues_whose_first_answer_was_not_read(sample):
     assert everything and first_response_hours(db, repo_id, issues) == []
 
 
+def test_the_readme_that_counts_is_the_one_at_the_top():
+    from app.services.source_analysis import _readme_summary
+
+    page = '> note\n\n<h3 align="center">Sponsors</h3>\n<a\n  href="https://x.test/?a=1"\n  style="padding: 10px; display: inline-block"\n  target="_blank"\n>\n<img\n  width="90"\n/>\n</a>\n\nTool is a promise based client for the browser and for the server, with few parts.\n'
+    page = page.replace("Tool is", "We are passionate about open source, so scan your dependencies with our product.\n\n[ci]: https://ci.test\n\nTool is")
+    assert _readme_summary({"README.markdown": page, "docs/readme.md": "This directory holds the code of the documentation site only."}, "tool")["text"].startswith("Tool is")
+    assert _readme_summary({"docs/readme.md": "This directory holds the code of the documentation site only."}) is None
+
+
+def test_long_files_are_all_counted_and_local_crates_have_no_version():
+    from app.services.source_analysis import build_profile
+
+    texts = {f"src/f{number}.rs": "x\n" * 700 for number in range(12)} | {"src/even.rs": "x\n" * 600, "Cargo.toml": '[dependencies]\nown = { path = "../own" }\nfree = "*"\n'}
+    blobs = [{"path": path, "size": len(text)} for path, text in texts.items()] + [{"path": "src/huge.rs", "size": 90_000_000}]
+    profile = build_profile(blobs, texts)
+    assert profile["long_files"] == 12 and len(profile["largest_files"]) == 8 and profile["too_large_to_read"] == 1
+    assert [row["name"] for row in profile["manifests"][0]["dependencies"]] == ["free"]
+
+
+def test_requests_and_lock_files_do_not_count_as_problems():
+    from app.services.pr_intelligence import LOCK_FILE
+
+    assert reports.REQUEST.search("[REQUEST] timeout in Prompt") and reports.REQUEST.search("Feature request: async")
+    assert not reports.REQUEST.search("Cancel request by client will cause panic")
+    assert LOCK_FILE.search("poetry.lock") and LOCK_FILE.search("web/package-lock.json") and not LOCK_FILE.search("src/clock.py")
+
+
 def test_authors_and_schema_modules_are_not_sensitive_files():
     from app.services.pr_intelligence import AREAS
 
