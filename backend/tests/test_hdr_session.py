@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import time
 from pathlib import Path
 
@@ -217,6 +218,22 @@ def test_three_failed_tries_end_with_an_explanation(desk) -> None:
     assert all(entry["diff"] and entry["output"] for entry in item["tries"])
     desk.do("next")
     assert desk.until("report")["findings"] and desk.branches() == ["main"]
+
+
+def test_a_clone_that_cannot_be_put_back_is_not_called_clean(desk) -> None:
+    """HDR's own folder disappears in the middle of a fix, so its undo cannot work."""
+    desk.connect()
+    ask = desk.model.ask
+
+    def gone(*args, **options):
+        shutil.rmtree(settings.hdr_work_dir)
+        desk.model.ask = ask
+        return ask(*args, **options)
+    desk.model.ask = gone
+    view = desk.approve("ISSUE-18")
+    assert not desk.untouched()
+    said = view["log"][-1]["text"]
+    assert "could not put the clone back" in said and "is back as it was" not in said
 
 
 def test_ollama_that_goes_away_is_noticed_and_the_choice_is_kept(desk) -> None:

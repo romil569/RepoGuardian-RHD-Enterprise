@@ -162,6 +162,7 @@ class Engine:
         self.stopping = threading.Event()
         self.deadline = float("inf")
         self.lost = False
+        self.not_back = False  # True when the clone could not be put back as it was
         self.stop_file = self.folder / "stop-now"
         self.session = f"app-{self.folder.name}"
         self.handoff = HDR.read(self.handoff_path, "The handoff file")
@@ -201,7 +202,8 @@ class Engine:
     def stop(self) -> None:
         """Can be called from another thread. The current reply is cut off."""
         self.stopping.set()
-        self.stop_file.touch()  # hdr.py ends a running test when it sees this file
+        if self.folder.is_dir():
+            self.stop_file.touch()  # hdr.py ends a running test when it sees this file
 
     def resume(self) -> None:
         self.stopping.clear()
@@ -209,7 +211,9 @@ class Engine:
         self.lost = False
 
     def drop(self, name: str, reason: str, not_reproduced: bool = False) -> None:
+        self.not_back = True
         self.must("stop", name, "--reason", reason, *(["--not-reproduced"] if not_reproduced else []))
+        self.not_back = False
 
     def alive(self) -> None:
         if self.stopping.is_set():

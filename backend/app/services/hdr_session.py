@@ -103,7 +103,7 @@ class Session:
     def _lose(self, reason: str) -> None:
         with self.lock:
             item = self._current() if self.phase in {"working", "sorting"} else None
-            kept = " The clone is back as it was." if item else ""
+            kept = f" {self._back()}" if item else ""
             self.lost = {"reason": f"HDR stopped answering{f' while it was working on {item}' if item else ''}. {reason}", "next": f"{kept} Your finished commits are kept. Connect again to continue.".strip()}
             if self.phase in {"working", "sorting", "connecting"}:
                 self.phase = "choose" if (self.folder / "plan.json").exists() else "sorting"
@@ -364,8 +364,14 @@ class Session:
             item["reason"] = HDR.clean(result.get("reason") or "No new test could show the bug, so HDR changed nothing.", 1500)
             stopped = engine.stopping.is_set()
             self.phase = "stopped" if stopped else "gaveup"
-            item["patch"] = self._patch(name)
-            self.say("HDR", f"{'Stopped' if stopped else 'Gave up on this one'}. The clone is back as it was." + (f" The last change is saved as {item['patch']}." if item["patch"] else ""), None if stopped else "failed")
+            item["patch"], item["not_back"] = self._patch(name), engine.not_back
+            self.say("HDR", f"{'Stopped' if stopped else 'Gave up on this one'}. {self._back()}" + (f" The last change is saved as {item['patch']}." if item["patch"] else ""), None if stopped else "failed")
+
+    def _back(self) -> str:
+        """Said only when it is true: putting the clone back can fail, for example when HDR's folder is gone."""
+        if self.engine and self.engine.not_back:
+            return "HDR could not put the clone back as it was. It may still be on a branch that starts with hdr/. Look at it before you go on."
+        return "The clone is back as it was."
 
     def _patch(self, name: str) -> str | None:
         path = self.folder / f"unfinished-{name.lower()}.patch"
@@ -521,7 +527,7 @@ class Session:
                     "docs": is_doc(row.get("file") or ""), "url": evidence[0].get("url") if evidence else None, "status": done.get("status", "PLANNED"),
                     "cause": item.get("cause") or HDR.clean(said.get("cause"), 1500) or row.get("reason"), "risk": item.get("risk") or HDR.clean(said.get("risk"), 800) or None,
                     "test_file": item.get("test_file"), "test": item.get("test"), "failure": item.get("failure"), "diff": item.get("diff"), "whole": item.get("whole") or done.get("diff"),
-                    "tries": item.get("tries") or [], "stopped_because": item.get("reason") or done.get("note"), "patch": item.get("patch"), "message": item.get("message") or said.get("pr_title"), "print": item.get("print"),
+                    "tries": item.get("tries") or [], "stopped_because": item.get("reason") or done.get("note"), "patch": item.get("patch"), "not_back": bool(item.get("not_back")), "message": item.get("message") or said.get("pr_title"), "print": item.get("print"),
                     "proven": item.get("proof") or done.get("test"), "files": item.get("files") or done.get("files") or [], "branch": done.get("branch"), "commit": done.get("commit"),
                 })
             command = " ".join(plan.get("test_command") or []) or None

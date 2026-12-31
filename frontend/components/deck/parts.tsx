@@ -180,13 +180,15 @@ const Lines = ({ children }: { children: React.ReactNode }) => <p className="rep
 const Id = ({ item }: { item: HdrItem }) => <p className="work-id">{item.id}<span>{item.title}</span></p>;
 
 /** HDR stops when it has no proof or after its last try. It shows what it tried, and why it stopped. */
+const NOT_BACK = "Nothing was committed, but HDR could not put the clone back as it was. It may still be on a branch that starts with hdr/. Look at it before you go on.";
+
 function GaveUp({ item, run }: { item: HdrItem; run: Run }) {
   const tried = item.tries.length;
   return (
     <div className="work" key="gaveup">
       <Id item={item} />
       <h2 className="work-title is-failed">Not fixed</h2>
-      <p className="work-lead">{tried ? `HDR tried ${tried} ${tried === 1 ? "time" : "times"} and stopped.` : "HDR stopped before it changed the code."} The clone is back as it was, and nothing was committed.</p>
+      <p className="work-lead">{tried ? `HDR tried ${tried} ${tried === 1 ? "time" : "times"} and stopped.` : "HDR stopped before it changed the code."} {item.not_back ? NOT_BACK : "The clone is back as it was, and nothing was committed."}</p>
       {run.session.careful && <section className="why is-next"><h3>Try again with Careful?</h3><p>Careful looks at more code and has three tries, but takes several minutes. It uses {run.session.careful} for this finding only. HDR still asks you before a commit.</p><Lines><button type="button" className="line-button" disabled={run.busy || run.lost} onClick={() => run.act("careful")}>Try again with Careful</button></Lines></section>}
       {tried > 0 && <ol className="tries">{item.tries.map((entry, index) => <li key={index}><span className="try-mark"><OctagonX aria-hidden />Try {index + 1}</span><div>{readDiff(entry.diff ?? "").flatMap(({ file, rows }) => rows.filter((row) => row.kind === "add").slice(0, 3).map((row, at) => <p key={`${file}-${at}`} className="try-code"><b>+</b> <code>{row.text.trim()}</code></p>))}<p className="try-result">{entry.result}</p></div></li>)}</ol>}
       <div className="stack">
@@ -284,7 +286,7 @@ export function Work({ run, repositoryId, error }: { run: Run; repositoryId: num
     if (phase === "undone") return <Undone run={run} />;
     if (!item) return null;
     if (phase === "gaveup") return <GaveUp item={item} run={run} />;
-    if (phase === "stopped") return <div className="work" key="stopped"><Id item={item} /><h2 className="work-title">Stopped</h2><p className="work-lead">The clone is back as it was.{item.patch && <> The unfinished change is saved as <code>{item.patch}</code>.</>}</p><Lines><button type="button" className="line-button" onClick={() => run.act("again")}>Back to the findings</button></Lines></div>;
+    if (phase === "stopped") return <div className="work" key="stopped"><Id item={item} /><h2 className="work-title">Stopped</h2><p className="work-lead">{item.not_back ? NOT_BACK : "The clone is back as it was."}{item.patch && <> The unfinished change is saved as <code>{item.patch}</code>.</>}</p><Lines><button type="button" className="line-button" onClick={() => run.act("again")}>Back to the findings</button></Lines></div>;
     const red = run.shown === run.failing || (run.shown === 1 && !!item.failure);
     return (
       <div className="work" key={item.id}>

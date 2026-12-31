@@ -241,7 +241,7 @@ export type HdrPhase = "connecting" | "refused" | "sorting" | "choose" | "workin
 export type HdrItem = {
   id: string; source: "RHD" | "HDR"; title: string; type: string | null; priority: string | null; category: string; reason: string | null; file: string | null; line: number | null; proof: string | null; change: string | null; certainty: string | null; pull_request: number | null; duplicate_of: string | null;
   docs: boolean; url: string | null; status: string; cause: string | null; risk: string | null; test_file: string | null; test: string | null; failure: string | null; diff: string | null; whole: string | null;
-  tries: { diff: string | null; cause: string | null; result: string; output: string }[]; stopped_because: string | null; patch: string | null; message: string | null; print: string | null; files: string[]; branch: string | null; commit: string | null;
+  tries: { diff: string | null; cause: string | null; result: string; output: string }[]; stopped_because: string | null; patch: string | null; not_back: boolean; message: string | null; print: string | null; files: string[]; branch: string | null; commit: string | null;
   proven: { command: string; before_summary: string; after_summary: string; suite_before_summary: string; suite_after_exit: number; suite_after_summary: string } | null;
 };
 export type HdrLog = { id: number; actor: "RHD" | "HDR" | "YOU"; text: string; tone: "proven" | "failed" | null; up: boolean };

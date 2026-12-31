@@ -12,8 +12,9 @@ import app.db.models  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
-def isolated_settings(monkeypatch):
-    """Tests never use this machine's credentials, and only fakes ever receive a write."""
+def isolated_settings(monkeypatch, tmp_path_factory):
+    """Tests never use this machine's credentials or its HDR files, and only fakes ever receive a write."""
+    monkeypatch.setattr(settings, "hdr_work_dir", str(tmp_path_factory.mktemp("hdr-work")))  # deleting a repository deletes its HDR folder
     for name in ("github_token", "openai_api_key", "groq_api_key", "openrouter_api_key", "api_access_token", "github_webhook_secret"):
         monkeypatch.setattr(settings, name, None)
     from app.services import rate_limit
