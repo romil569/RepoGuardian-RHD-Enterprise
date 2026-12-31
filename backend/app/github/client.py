@@ -15,7 +15,7 @@ import re
 import shutil
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -26,6 +26,7 @@ from urllib.parse import quote, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from app.core.config import settings
+from app.github.ahead import each
 
 logger = logging.getLogger(__name__)
 API_HOST = "api.github.com"
@@ -164,6 +165,7 @@ def _pull_request(item: dict[str, Any]) -> dict[str, Any]:
 @dataclass(frozen=True)
 class GitHubRestService:
     api_base: str = f"https://{API_HOST}"
+    pages_at_once: int = 4  # after a full first page. Only when signed in: without that, GitHub allows 60 requests an hour
 
     def _token(self) -> str | None:
         return settings.github_token
@@ -244,8 +246,23 @@ class GitHubRestService:
         """Collect up to `limit` kept rows. `stop` ends early on date-sorted lists."""
         rows: list[dict[str, Any]] = []
         max_pages = max(2, (limit // 100 + 1) * 4)
-        for page in range(1, max_pages + 1):
-            batch = self._request(f"{path}?{urlencode({**params, 'per_page': 100, 'page': page})}") or []
+
+        def read(page: int) -> Any:
+            return self._request(f"{path}?{urlencode({**params, 'per_page': 100, 'page': page})}") or []
+
+        def pages() -> Iterator[Any]:
+            """The first page alone. When it is full, the next ones a few at a time."""
+            yield read(1)
+            at, step = 2, self.pages_at_once if self.signed_in else 1
+            while at <= max_pages:
+                numbers = list(range(at, min(at + step, max_pages + 1)))
+                if step == 1:
+                    yield read(at)
+                else:
+                    yield from each(read, numbers)
+                at += step
+
+        for batch in pages():
             if not isinstance(batch, list):
                 raise GitHubServiceError("GitHub returned an unexpected list response")
             for item in batch:

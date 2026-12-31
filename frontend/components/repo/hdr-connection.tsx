@@ -36,10 +36,11 @@ export function HdrConnection({ repository }: { repository: Repo }) {
 function Connection({ repository, setup, link, reload, refresh }: { repository: Repo; setup: HdrSetup; link: Link; reload: () => void; refresh: () => void }) {
   const { session, gone } = link;
   const installed = setup.models.map((item) => item.name);
-  const [chosen, setChosen] = useState<{ model?: string; clone?: string; plan?: boolean }>({});
-  const model = chosen.model ?? (setup.choice.model && installed.includes(setup.choice.model) ? setup.choice.model : installed.includes(setup.suggestion.model) ? setup.suggestion.model : installed[0] ?? setup.suggestion.model);
+  const [chosen, setChosen] = useState<Change>({});
+  const speed = chosen.speed ?? setup.choice.speed ?? "fast", suggestion = setup.suggestions[speed];
+  const model = chosen.model ?? (setup.choice.model && installed.includes(setup.choice.model) && (setup.choice.speed ?? "fast") === speed ? setup.choice.model : installed.includes(suggestion.model) ? suggestion.model : installed[0] ?? suggestion.model);
   const clone = chosen.clone ?? setup.choice.clone ?? setup.clones[0] ?? "";
-  const plan = chosen.plan ?? setup.choice.plan_only ?? setup.suggestion.plan_only;
+  const plan = chosen.plan ?? setup.choice.plan_only ?? suggestion.plan_only;
 
   const [mode, setMode] = useState<Mode>("normal");
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -68,7 +69,7 @@ function Connection({ repository, setup, link, reload, refresh }: { repository: 
   const start = async () => {
     clear(); setProblem(null); setLeft(null); look(); setMode("charge");
     began.current = performance.now(); stay.current = false;
-    await link.send("", { clone, model, plan_only: plan });
+    await link.send("", { clone, model, plan_only: plan, speed });
   };
   const cancel = () => { void link.disconnect(); back({ reason: "You cancelled the connection.", next: "Nothing was changed. Connect again when you are ready." }); };
   const leave = (why: Problem | null, note: string | null) => { clear(); look(); setMode("land"); later(() => { setProblem(why); setLeft(note); setMode("normal"); refresh(); }, calm() ? 150 : LAND_MS); };
@@ -120,7 +121,7 @@ function Connection({ repository, setup, link, reload, refresh }: { repository: 
       </div>
       <Card title="HDR on this computer" action={open && session ? <Badge tone="good">Connected</Badge> : undefined}>
         <div className="space-y-4 px-4 pb-4 pt-1 sm:px-5">
-          {open && session ? <p className="text-muted">HDR works with {session.model} in <code className="break-all">{session.clone}</code>.</p> : <Setup repository={repository} setup={setup} model={model} clone={clone} plan={plan} onChange={(change) => setChosen((old) => ({ ...old, ...change }))} reload={reload} />}
+          {open && session ? <p className="text-muted">HDR works with {session.model} in <code className="break-all">{session.clone}</code>.</p> : <Setup repository={repository} setup={setup} model={model} clone={clone} plan={plan} speed={speed} onChange={(change) => setChosen((old) => ({ ...old, ...change }))} reload={reload} />}
           {open ? <Button tone="primary" icon={PlugZap} onClick={() => { look(); stay.current = false; setProblem(null); setLeft(null); setMode("deck"); }}>Open the Command Deck</Button>
             : <button ref={connect} type="button" onClick={() => void start()} className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-accent px-4 font-medium text-accent-on transition hover:opacity-90"><Cable aria-hidden className="h-4 w-4" />Connect HDR</button>}
           <p className="text-[13px] text-muted">HDR shows a plan first. It asks you before it changes code, before it runs the project&apos;s tests and before each commit. It never pushes to GitHub.</p>
@@ -160,11 +161,12 @@ function Checks({ session, model, error }: { session: HdrSession | null; model: 
   );
 }
 
-type SetupProps = { repository: Repo; setup: HdrSetup; model: string; clone: string; plan: boolean; onChange: (change: { model?: string; clone?: string; plan?: boolean }) => void; reload: () => void };
+type Change = { model?: string; clone?: string; plan?: boolean; speed?: "fast" | "careful" };
+type SetupProps = { repository: Repo; setup: HdrSetup; model: string; clone: string; plan: boolean; speed: "fast" | "careful"; onChange: (change: Change) => void; reload: () => void };
 
-function Setup({ repository, setup, model, clone, plan, onChange, reload }: SetupProps) {
+function Setup({ repository, setup, model, clone, plan, speed, onChange, reload }: SetupProps) {
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
-  const { suggestion, memory, graphics } = setup, current = setup.models.find((item) => item.name === model), other = !!clone && !setup.clones.includes(clone);
+  const { memory, graphics } = setup, suggestion = setup.suggestions[speed], current = setup.models.find((item) => item.name === model), other = !!clone && !setup.clones.includes(clone);
   async function copy() {
     setBusy(true); setError(null);
     try { onChange({ clone: (await api<{ clone: string }>(`/api/repositories/${repository.id}/hdr/clone`, { method: "POST" })).clone }); reload(); } catch (problem) { setError(problem instanceof ApiError ? problem.message : "That did not work."); } finally { setBusy(false); }
@@ -187,6 +189,7 @@ function Setup({ repository, setup, model, clone, plan, onChange, reload }: Setu
         {(setup.clones.length === 0 || !clone || other) && <input id="hdr-clone" className={field} value={clone} spellCheck={false} placeholder="Path of the folder, such as C:\projects\my-app" onChange={(event) => onChange({ clone: event.target.value })} />}
         {setup.clones.length === 0 && <div className="mt-2"><Button small icon={FolderDown} busy={busy} onClick={() => void copy()}>Get a copy for HDR</Button><p className="mt-1.5 text-[13px] text-muted">Downloads the public repository from GitHub into RepoGuardian&apos;s hdr-work folder. No code from it runs.</p></div>}
         {error && <div className="mt-2"><Failure error={error} /></div>}
+        <div className="mt-4"><Segments label="How HDR works" value={speed} options={[{ value: "fast", label: "Fast" }, { value: "careful", label: "Careful" }]} onChange={(value) => onChange({ speed: value, model: undefined })} /><p className="mt-1.5 text-[13px] text-muted">{speed === "fast" ? "Fast has two tries for each finding. If both fail, it stops and offers Careful." : "Careful looks at more code and has three tries. One fix can take several minutes."}</p></div>
         <div className="mt-4"><Segments label="What HDR may do" value={plan ? "plan" : "fix"} options={[{ value: "fix", label: "Plan and fix" }, { value: "plan", label: "Plan only" }]} onChange={(value) => onChange({ plan: value === "plan" })} /></div>
       </div>
     </div>

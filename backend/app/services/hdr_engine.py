@@ -25,6 +25,7 @@ from app.services.hdr_tools import HDR, SCRIPTS, ToolError, Workspace, is_doc, i
 
 EXPLORE_STEPS, TEST_TRIES, FIX_REPLIES = 6, 3, 6
 FINDING_SECONDS = 20 * 60
+KEEP_LOADED = "60m"  # while HDR is connected. Closing the connection gives the memory back at once
 CATEGORIES = ["FIXABLE", "NEEDS_INFO", "DUPLICATE", "NEEDS_DECISION", "NOT_IN_CODE"]
 
 # Which findings a small model reads first: those that a small change is most likely to fix.
@@ -71,10 +72,10 @@ class OllamaModel:
         if urlsplit(base_url).hostname not in {"127.0.0.1", "localhost", "::1"}:
             raise EngineError("HDR only uses Ollama on this computer.")
         self.model, self.base_url, self.num_ctx, self.num_predict, self.think = model, base_url.rstrip("/"), num_ctx, num_predict, think
-        self.stats: dict[str, float] = {"calls": 0, "prompt_tokens": 0, "tokens": 0, "seconds": 0.0, "largest_prompt": 0}
+        self.stats: dict[str, float] = {"calls": 0, "prompt_tokens": 0, "tokens": 0, "seconds": 0.0, "largest_prompt": 0, "load_seconds": 0.0, "read_seconds": 0.0, "write_seconds": 0.0, "first_word_seconds": 0.0}
 
     def ask(self, messages: list[dict[str, str]], schema: dict[str, Any], alive: Callable[[], None]) -> dict[str, Any]:
-        payload = {"model": self.model, "messages": self._fit(messages), "stream": True, "think": self.think, "format": schema, "keep_alive": "10m", "options": {"num_ctx": self.num_ctx, "num_predict": self.num_predict, "temperature": 0.1}}
+        payload = {"model": self.model, "messages": self._fit(messages), "stream": True, "think": self.think, "format": schema, "keep_alive": KEEP_LOADED, "options": {"num_ctx": self.num_ctx, "num_predict": self.num_predict, "temperature": 0.1}}
         request = Request(f"{self.base_url}/api/chat", data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
         started, parts, last = time.monotonic(), [], {}
         try:
@@ -86,6 +87,8 @@ class OllamaModel:
                     if last.get("error"):
                         raise EngineError(f"Ollama stopped: {str(last['error'])[:200]}")
                     parts.append((last.get("message") or {}).get("content") or "")
+                    if len(parts) == 1:
+                        self.stats["first_word_seconds"] += time.monotonic() - started
         except HTTPError as exc:
             raise EngineError(f"The model {self.model} is not installed in Ollama." if exc.code == 404 else f"Ollama answered with status {exc.code}.") from None
         except (OSError, URLError, ValueError) as exc:
@@ -94,6 +97,8 @@ class OllamaModel:
         self.stats["prompt_tokens"] += last.get("prompt_eval_count") or 0
         self.stats["tokens"] += last.get("eval_count") or 0
         self.stats["largest_prompt"] = max(self.stats["largest_prompt"], last.get("prompt_eval_count") or 0)
+        for ours, theirs in (("load_seconds", "load_duration"), ("read_seconds", "prompt_eval_duration"), ("write_seconds", "eval_duration")):
+            self.stats[ours] += (last.get(theirs) or 0) / 1e9
         self.stats["seconds"] += time.monotonic() - started
         if last.get("done_reason") == "length":
             raise ToolError("The answer was too long and was cut off. Answer more briefly.")
@@ -130,6 +135,10 @@ Never weaken or skip a test. Make the smallest change that fixes the cause."""
 
 
 class Engine:
+    """Careful: looks around before it decides, writes the test and the fix in separate steps, and has three tries."""
+
+    tries = HDR.MAX_ATTEMPTS
+
     def __init__(self, handoff: Path, clone: Path, model: Model, emit: Callable[[str, dict[str, Any]], None] | None = None, finding_seconds: int = FINDING_SECONDS) -> None:
         self.handoff_path, self.clone, self.model = handoff.resolve(), clone.resolve(), model
         self.folder, self.finding_seconds = self.handoff_path.parent, finding_seconds
@@ -217,11 +226,12 @@ class Engine:
     def scan(self) -> list[dict[str, Any]]:
         return list(HDR.read(self.folder / "state.json", "HDR's state").get("scan") or [])
 
-    def plan(self, limit: int | None = None) -> dict[str, Any]:
+    def plan(self, limit: int | None = None, seconds: float | None = None) -> dict[str, Any]:
         """Sorts the findings, then stops. Nothing in the clone changes.
 
         With a limit, the model reads only that many. The others stay "not read yet", and the next
-        call for the same commit goes on with them."""
+        call for the same commit goes on with them. After `seconds`, it starts no other one."""
+        started = time.monotonic()
         findings = [*self.handoff["findings"], *self.scan()]
         rows = self._read_before() if limit else {}
         left = [item for item in findings if item["id"] not in rows]
@@ -229,6 +239,8 @@ class Engine:
         free = sum(self._known(item) is not None for item in left)
         chosen = left[: free + limit] if limit else left
         for number, item in enumerate(chosen):
+            if seconds is not None and number > free and time.monotonic() - started > seconds:
+                break
             self.deadline = time.monotonic() + self.finding_seconds
             self.emit("sorting", {"id": item["id"], "title": str(item.get("title"))[:200], "done": number, "total": len(chosen)})
             try:
@@ -369,11 +381,7 @@ cause: one or two sentences. file and line: where the cause is. proof: the wrong
         try:
             if is_doc(entry["file"] or ""):
                 return self._fix_docs(item, entry)
-            before = self._write_test(item, entry)
-            if before is None:
-                self.drop(name, "No new test could show the bug.", not_reproduced=True)
-                return {"id": name, "status": "NOT_REPRODUCED"}
-            return self._write_fix(item, entry, before)
+            return self._fix_code(item, entry)
         except (EngineError, ToolError) as exc:
             self.lost = isinstance(exc, Lost)
             self.drop(name, str(exc))
@@ -381,6 +389,13 @@ cause: one or two sentences. file and line: where the cause is. proof: the wrong
         except BaseException:
             self.drop(name, "HDR stopped because of an unexpected error.")
             raise
+
+    def _fix_code(self, item: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any]:
+        before = self._write_test(item, entry)
+        if before is None:
+            self.drop(entry["id"], "No new test could show the bug.", not_reproduced=True)
+            return {"id": entry["id"], "status": "NOT_REPRODUCED"}
+        return self._write_fix(item, entry, before)
 
     def _brief(self, item: dict[str, Any], entry: dict[str, Any]) -> str:
         code = self.space.read(entry["file"], max(1, entry["line"] - 200), 400)
@@ -391,10 +406,13 @@ cause: one or two sentences. file and line: where the cause is. proof: the wrong
         tests.sort(key=lambda name: (Path(file).stem not in name, len(self.space.text(name))))
         return f"An existing test file, for the way of importing:\n=== {tests[0]}\n{self.space.text(tests[0])[:3000]}" if tests else ""
 
-    def _write_test(self, item: dict[str, Any], entry: dict[str, Any]) -> str | None:
-        name = entry["id"]
+    def _test_path(self, entry: dict[str, Any]) -> str:
         folder = next((str(Path(test).parent.as_posix()) for test in self.space.names if is_test(test) and Path(test).name.startswith("test_")), "tests")
-        path = f"{folder}/test_{re.sub(r'[^a-z0-9]+', '_', name.lower())}_{Path(entry['file']).stem}.py".removeprefix("./")
+        return f"{folder}/test_{re.sub(r'[^a-z0-9]+', '_', entry['id'].lower())}_{Path(entry['file']).stem}.py".removeprefix("./")
+
+    def _import_test(self, item: dict[str, Any], entry: dict[str, Any]) -> str | None:
+        """For a file that cannot be loaded, the proof is that Python can load it. No model is needed for that."""
+        name, path = entry["id"], self._test_path(entry)
         if module := module_of(item):
             self.space.add_test(path, f"def test_{module.replace('.', '_')}_can_be_imported():\n    import {module}  # noqa: F401\n")
             self.emit("test", {"id": name, "test": path, "code": self.space.text(path)})
@@ -403,6 +421,12 @@ cause: one or two sentences. file and line: where the cause is. proof: the wrong
                 self.emit("reproduced", {"id": name, "test": path, "output": out})
                 return out
             self.space.undo(tests=True)
+        return None
+
+    def _write_test(self, item: dict[str, Any], entry: dict[str, Any]) -> str | None:
+        if out := self._import_test(item, entry):
+            return out
+        name, path = entry["id"], self._test_path(entry)
         messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": f"""{self._brief(item, entry)}
 
 {self._example_test(entry['file'])}

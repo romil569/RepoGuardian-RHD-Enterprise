@@ -37,7 +37,7 @@ class Desk:
         monkeypatch.setattr(hdr_session, "make_model", lambda name: self.model)
 
     def connect(self, wait: str | None = "choose", **options):
-        view = self.api.post(f"{self.base}/session", json={"clone": str(self.clone), "model": "qwen3.5:9b"} | options)
+        view = self.api.post(f"{self.base}/session", json={"clone": str(self.clone), "model": "qwen3.5:9b", "speed": "careful"} | options)
         assert view.status_code == 200, view.text
         return self.until(wait) if wait else view.json()
 
@@ -302,7 +302,49 @@ def test_setup_names_the_models_and_leaves_out_cloud_models(desk, monkeypatch) -
     monkeypatch.setattr(hdr_setup, "ollama", answer)
     setup = desk.api.get(f"{desk.base}/setup").json()
     assert [(row["name"], row["license"]) for row in setup["models"]] == [("qwen3.5:9b", "Apache License 2.0")]
-    assert setup["ollama"] == "0.40.0" and setup["suggestion"]["model"]
+    assert setup["ollama"] == "0.40.0" and setup["suggestions"]["fast"]["model"] and setup["suggestions"]["careful"]["model"]
 
 
 assert hdr_fakes.PLAN.keys() == hdr_fakes.EDITS.keys()
+
+
+# Fast, and Careful only when the person asks for it
+
+def test_fast_fixes_with_a_failing_test_first_and_waits_for_the_commit(desk) -> None:
+    view = desk.connect(speed="fast")
+    assert view["speed"] == "fast" and view["max_attempts"] == 2
+    view = desk.approve("ISSUE-18")
+    item = finding(view, "ISSUE-18")
+    assert view["phase"] == "commit" and item["failure"] and item["proven"]["before_exit"] == 1 and item["proven"]["suite_after_exit"] == 0
+    assert git(desk.clone, "log", "--oneline", "main", "-1") == git(desk.clone, "log", "--oneline", "HEAD", "-1")  # nothing is committed yet
+    desk.commit(view, "report")
+    assert desk.untouched()
+
+
+def test_after_two_failed_tries_fast_stops_and_offers_careful(desk) -> None:
+    desk.model.mode = "fails"
+    desk.connect(speed="fast")
+    view = desk.approve("ISSUE-18")
+    assert view["phase"] == "gaveup" and len(finding(view, "ISSUE-18")["tries"]) == 2 and view["careful"]
+    time.sleep(0.3)
+    assert desk.until("gaveup")["speed"] == "fast"  # it does not switch by itself
+    assert desk.untouched()
+    desk.model.mode = "works"
+    view = desk.do("careful")
+    assert view["speed"] == "careful" and view["max_attempts"] == 3
+    view = desk.until("commit", "gaveup")
+    assert view["phase"] == "commit" and any(row["actor"] == "YOU" and "Careful" in row["text"] for row in view["log"])
+    view = desk.commit(view, "report")
+    assert view["speed"] == "fast" and desk.untouched()
+
+
+def test_careful_is_offered_once(desk) -> None:
+    desk.model.mode = "fails"
+    desk.connect(speed="fast")
+    desk.do("careful", status=409)
+    desk.approve("ISSUE-18")
+    desk.do("careful")
+    view = desk.until("gaveup", "commit")
+    assert view["phase"] == "gaveup" and view["careful"] is None
+    desk.do("careful", status=409)
+    assert desk.untouched()

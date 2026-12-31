@@ -12,7 +12,7 @@ from typing import Any
 
 from app.core.config import settings
 
-READERS = 6  # requests at the same time. GitHub allows 100
+READERS = 10  # requests at the same time. GitHub allows 100
 
 
 def _key(name: str, args: tuple[Any, ...], given: dict[str, Any]) -> tuple[Any, ...]:

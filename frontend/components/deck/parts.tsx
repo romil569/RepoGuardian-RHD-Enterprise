@@ -14,7 +14,7 @@ const DECISION: Record<string, string> = { NEEDS_INFO: "Needs information", DUPL
 
 /** Where a stage stands. Lime is kept for one meaning: a test proved it. */
 export function stageState(run: Run, stage: Stage): [Standing, string] {
-  const waiting: [Standing, string] = ["waiting", "Waiting"], done: [Standing, string] = ["done", "Done"], proven: [Standing, string] = ["proven", "Proven"];
+  const waiting: [Standing, string] = ["waiting", "Waiting"], done: [Standing, string] = ["done", "Done"], proven: [Standing, string] = ["proven", "Passed"];
   if (run.plan) return stage > 0 ? ["off", "Off"] : run.phase === "sorting" ? ["active", "Now"] : done;
   if (run.phase === "sorting") return stage === 0 ? ["active", "Now"] : waiting;
   if (run.phase === "report") return !run.chosen.some((id) => run.done.some((item) => item.id === id)) ? waiting : stage === 3 && run.done.some((item) => item.status === "FIXED" && run.chosen.includes(item.id)) ? proven : done;
@@ -59,7 +59,7 @@ export function Scroller({ className, label, follow, children }: { className?: s
 }
 
 export function Findings({ run }: { run: Run }) {
-  const label = (item: HdrItem) => (isDone(item) ? (item.docs ? "Committed" : "Proven, committed") : item.status === "UNDONE" ? "Undone" : item.status === "STOPPED" && item.stopped_because?.startsWith("You ") ? "Stopped" : item.status === "NOT_REPRODUCED" || item.status === "STOPPED" ? "Not fixed" : run.item?.id === item.id ? "Now" : run.phase === "choose" ? "" : run.phase === "plans" && run.chosen.includes(item.id) ? "Planned" : run.chosen.indexOf(item.id) > run.at ? "Next" : "Not chosen");
+  const label = (item: HdrItem) => (isDone(item) ? (item.docs ? "Committed" : "Tests pass, committed") : item.status === "UNDONE" ? "Undone" : item.status === "STOPPED" && item.stopped_because?.startsWith("You ") ? "Stopped" : item.status === "NOT_REPRODUCED" || item.status === "STOPPED" ? "Not fixed" : run.item?.id === item.id ? "Now" : run.phase === "choose" ? "" : run.phase === "plans" && run.chosen.includes(item.id) ? "Planned" : run.chosen.indexOf(item.id) > run.at ? "Next" : "Not chosen");
   if (run.phase === "sorting") return <p className="quiet">HDR reads the most important findings first and looks for the cause of each in the code.</p>;
   return (
     <>
@@ -166,6 +166,7 @@ function StageBody({ run, item }: { run: Run; item: HdrItem }) {
     return (
       <div className="stack">
         <div className="proof-count">{total > 0 && <p><Counter to={total} /><small>{total === 1 ? "test passes" : "tests pass"}</small></p>}<p className="proof-turn"><s>{proof?.before_summary || "The new test failed"}</s><strong><FlaskConical aria-hidden />{proof?.suite_after_exit ? "The bug's test now passes. Some tests failed before this fix and still fail." : "The bug's test now passes, and so do all the others."}</strong></p></div>
+        <p className="quiet">Passing tests do not prove that a change is right. Read it before you approve.</p>
         <Diff text={change} />
         <Facts rows={[["Commit message", item.message], ["Cause", item.cause], ["What could go wrong", item.risk], ["All tests before", proof?.suite_before_summary || "No summary"], ["All tests after", proof?.suite_after_summary || "No summary"]]} />
       </div>
@@ -178,14 +179,15 @@ function StageBody({ run, item }: { run: Run; item: HdrItem }) {
 const Lines = ({ children }: { children: React.ReactNode }) => <p className="report-actions">{children}</p>;
 const Id = ({ item }: { item: HdrItem }) => <p className="work-id">{item.id}<span>{item.title}</span></p>;
 
-/** HDR stops when it has no proof or after three tries. It shows what it tried, and why it stopped. */
-function GaveUp({ item }: { item: HdrItem }) {
+/** HDR stops when it has no proof or after its last try. It shows what it tried, and why it stopped. */
+function GaveUp({ item, run }: { item: HdrItem; run: Run }) {
   const tried = item.tries.length;
   return (
     <div className="work" key="gaveup">
       <Id item={item} />
       <h2 className="work-title is-failed">Not fixed</h2>
       <p className="work-lead">{tried ? `HDR tried ${tried} ${tried === 1 ? "time" : "times"} and stopped.` : "HDR stopped before it changed the code."} The clone is back as it was, and nothing was committed.</p>
+      {run.session.careful && <section className="why is-next"><h3>Try again with Careful?</h3><p>Careful looks at more code and has three tries, but takes several minutes. It uses {run.session.careful} for this finding only. HDR still asks you before a commit.</p><Lines><button type="button" className="line-button" disabled={run.busy || run.lost} onClick={() => run.act("careful")}>Try again with Careful</button></Lines></section>}
       {tried > 0 && <ol className="tries">{item.tries.map((entry, index) => <li key={index}><span className="try-mark"><OctagonX aria-hidden />Try {index + 1}</span><div>{readDiff(entry.diff ?? "").flatMap(({ file, rows }) => rows.filter((row) => row.kind === "add").slice(0, 3).map((row, at) => <p key={`${file}-${at}`} className="try-code"><b>+</b> <code>{row.text.trim()}</code></p>))}<p className="try-result">{entry.result}</p></div></li>)}</ol>}
       <div className="stack">
         <section className="why is-next"><h3>{tried ? "What you can do" : "Why it stopped"}</h3>{tried ? <p>Read the last test output below. The report may lack a detail that only you know. Add it to the issue, analyze again, and HDR can try with more information.</p> : <p className="said">{item.stopped_because}</p>}{item.patch && <p>The last change is saved as <code>{item.patch}</code>.</p>}</section>
@@ -227,7 +229,7 @@ function Undone({ run }: { run: Run }) {
 function Report({ run, repositoryId }: { run: Run; repositoryId: number }) {
   const [problem, setProblem] = useState("");
   const rows = run.fixable.filter((item) => run.chosen.includes(item.id) || isDone(item)), good = rows.filter(isDone), last = good.filter((item) => item.proven).at(-1);
-  const outcome = (item: HdrItem): [string, string] => (item.status === "FIXED" ? ["is-proven", "Proven by its own test"] : item.status === "DOCS_FIXED" ? ["is-done", "Document changed"] : item.status === "UNDONE" ? ["", "Undone by you"] : item.status === "NOT_REPRODUCED" ? ["is-failed", "Could not be proven"] : item.tries.length ? ["is-failed", `Not fixed after ${item.tries.length} tries`] : ["", "Stopped"]);
+  const outcome = (item: HdrItem): [string, string] => (item.status === "FIXED" ? ["is-proven", "Passes its new test and all others"] : item.status === "DOCS_FIXED" ? ["is-done", "Document changed"] : item.status === "UNDONE" ? ["", "Undone by you"] : item.status === "NOT_REPRODUCED" ? ["is-failed", "Could not be proven"] : item.tries.length ? ["is-failed", `Not fixed after ${item.tries.length} tries`] : ["", "Stopped"]);
   return (
     <div className="work" key="report">
       <h2 className="work-title">{good.length === 0 ? "No fix is committed" : good.length === 1 ? "1 fix is ready" : `${good.length} fixes are ready`}</h2>
@@ -281,7 +283,7 @@ export function Work({ run, repositoryId, error }: { run: Run; repositoryId: num
     if (phase === "plans") return <Plans run={run} />;
     if (phase === "undone") return <Undone run={run} />;
     if (!item) return null;
-    if (phase === "gaveup") return <GaveUp item={item} />;
+    if (phase === "gaveup") return <GaveUp item={item} run={run} />;
     if (phase === "stopped") return <div className="work" key="stopped"><Id item={item} /><h2 className="work-title">Stopped</h2><p className="work-lead">The clone is back as it was.{item.patch && <> The unfinished change is saved as <code>{item.patch}</code>.</>}</p><Lines><button type="button" className="line-button" onClick={() => run.act("again")}>Back to the findings</button></Lines></div>;
     const red = run.shown === run.failing || (run.shown === 1 && !!item.failure);
     return (

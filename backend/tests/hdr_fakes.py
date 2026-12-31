@@ -11,6 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from app.services import hdr_fast
 from app.services.hdr_engine import FIX, JUDGE, LOOK, SORT, TEST
 
 FILES = {
@@ -78,15 +79,18 @@ class ScriptedModel:
         kind = self.kinds.get(found.group(1), "") if found else ""
         if schema is LOOK:
             return {"thought": "ready", "action": "done", "value": ""}
-        if schema is SORT:
+        if schema is SORT or schema is hdr_fast.SORT:
             return PLAN.get(kind) and {**PLAN[kind], "duplicate_of": ""} or {"category": "NEEDS_INFO", "cause": "The report does not say how to repeat the problem.", "file": "", "line": 0, "proof": "", "change": "", "duplicate_of": ""}
         if schema is TEST:
             return {"thought": "", "test_code": TESTS[kind]}
+        if schema is hdr_fast.REVIEW:
+            return {"why": "It fixes the reported bug.", "problem": "none"}
         if schema is JUDGE:
             return {"why": "It checks the reported bug.", "right_reason": True}
-        assert schema is FIX
+        assert schema is FIX or schema is hdr_fast.BOTH
+        test = {"test_code": TESTS[kind]} if schema is hdr_fast.BOTH else {}
         path, old, new, title, risk = EDITS[kind]
         if self.mode == "fails" and kind == "marker":
             new = WRONG[self.tries % 3]
             self.tries += 1
-        return {"cause": PLAN[kind]["cause"], "edits": [{"path": path, "old": old, "new": new}], "commit_message": title, "risk": risk}
+        return {**test, "cause": PLAN[kind]["cause"], "edits": [{"path": path, "old": old, "new": new}], "commit_message": title, "risk": risk}

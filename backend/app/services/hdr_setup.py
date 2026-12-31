@@ -21,7 +21,7 @@ MODELS: dict[str, dict[str, Any]] = {
     "qwen3.5:9b": {"size": 6_600_000_000, "license": "Apache License 2.0", "note": "Fixed 6 of 10 test bugs in our own check."},
     "qwen3.5:4b": {"size": 3_400_000_000, "license": "Apache License 2.0", "note": "Not measured with HDR."},
 }
-FIXES_WITH, PLANS_WITH = "qwen3.5:9b", "qwen3.5:4b"
+FIXES_WITH, PLANS_WITH, FAST = "qwen3.5:9b", "qwen3.5:4b", "qwen3.5:4b"
 GB = 1024**3
 
 
@@ -52,6 +52,11 @@ def installed_models() -> list[dict[str, Any]]:
             continue  # a cloud model would send code to another company's computer
         found.append({"name": name, "size": int(row.get("size") or 0), "license": license_of(name), "note": (MODELS.get(name) or {"note": "Not measured with HDR."})["note"]})
     return found
+
+
+def careful_model(now: str) -> str:
+    """The more accurate model when it is installed. Otherwise Careful works more slowly with the present one."""
+    return FIXES_WITH if any(row["name"] == FIXES_WITH for row in installed_models()) else now
 
 
 def license_of(name: str) -> str | None:
@@ -90,11 +95,11 @@ def graphics() -> dict[str, Any] | None:
         return None
 
 
-def suggest(ram: int | None, card: dict[str, Any] | None) -> dict[str, Any]:
+def suggest(ram: int | None, card: dict[str, Any] | None, speed: str = "careful") -> dict[str, Any]:
     """Plan-only is offered where writing fixes would be too slow or would not fit."""
     room = card["memory"] if card else 0
     if room >= 7 * GB or (ram or 0) >= 15 * GB:
-        name, plan_only = FIXES_WITH, False
+        name, plan_only = FAST if speed == "fast" else FIXES_WITH, False
         reason = "This computer has enough memory to write fixes." if room >= 7 * GB else "This computer has enough memory to write fixes, but no fast graphics card was found, so it can be slow."
     elif (ram or 0) >= 7 * GB:
         name, plan_only, reason = PLANS_WITH, True, "This computer has too little memory for the larger model, so HDR plans fixes and does not write them."

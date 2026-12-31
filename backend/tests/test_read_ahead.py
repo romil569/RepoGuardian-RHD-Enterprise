@@ -9,6 +9,7 @@ import pytest
 from app.db.models import CodeSymbolIndex, Issue, PullRequest
 from app.evaluation.sample import SampleGitHub
 from app.github.ahead import ReadAhead, each
+from app.github.client import GitHubRestService
 from app.services import github_sync, serverless_jobs, source_analysis
 from app.services.github_sync import connect_repository
 
@@ -89,3 +90,18 @@ def test_each_keeps_the_order_and_works_at_the_same_time():
         return number
 
     assert each(work, [0, 1, 2]) == [0, 1, 2]
+
+
+@pytest.mark.parametrize("token", [None, "x"])
+def test_pages_read_together_give_the_same_rows(monkeypatch, token):
+    class Pages(GitHubRestService):
+        def _token(self):
+            return token
+
+        def _request(self, path, timeout=30):
+            page = int(path.rsplit("=", 1)[1])
+            return [{"n": (page - 1) * 100 + row} for row in range(100 if page < 6 else 7 if page == 6 else 0)]
+
+    rows = Pages()._paginate("/x", {}, 1000, keep=lambda item: item["n"] % 2 == 0)
+    assert [row["n"] for row in rows] == list(range(0, 507, 2))
+    assert [row["n"] for row in Pages()._paginate("/x", {}, 250)] == list(range(250))

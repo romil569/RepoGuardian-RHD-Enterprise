@@ -248,10 +248,10 @@ export type HdrLog = { id: number; actor: "RHD" | "HDR" | "YOU"; text: string; t
 export type HdrSession = {
   id: string; repository: string; model: string; plan_only: boolean; clone: string; phase: HdrPhase; checks: { name: "ollama" | "clone" | "model"; state: "waiting" | "asking" | "ok" | "failed" | "skipped"; text?: string }[];
   problem: { reason: string; next: string } | null; lost: { reason: string; next: string } | null; sorting: { id: string; title: string; done: number; total: number } | null; warnings: string[]; test_command: string | null; tests_before: string | null;
-  commits_per_day: number[]; findings: HdrItem[]; chosen: string[]; at: number; stage: number; attempt: number; max_attempts: number; failing: boolean; undone: string[]; log: HdrLog[]; seconds: number | null; limit_seconds: number; folder: string;
+  commits_per_day: number[]; findings: HdrItem[]; chosen: string[]; at: number; stage: number; attempt: number; max_attempts: number; speed: "fast" | "careful"; careful: string | null; failing: boolean; undone: string[]; log: HdrLog[]; seconds: number | null; limit_seconds: number; folder: string;
 };
 export type HdrModel = { name: string; size: number; license: string | null; note: string };
 export type HdrSetup = {
-  memory: number | null; graphics: { name: string; memory: number } | null; ollama: string | null; models: HdrModel[]; clones: string[]; choice: { clone?: string; model?: string; plan_only?: boolean };
-  suggestion: { model: string; plan_only: boolean; reason: string; size: number; license: string; command: string };
+  memory: number | null; graphics: { name: string; memory: number } | null; ollama: string | null; models: HdrModel[]; clones: string[]; choice: { clone?: string; model?: string; plan_only?: boolean; speed?: "fast" | "careful" };
+  suggestions: Record<"fast" | "careful", { model: string; plan_only: boolean; reason: string; size: number; license: string; command: string }>;
 };

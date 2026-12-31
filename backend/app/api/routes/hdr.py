@@ -28,6 +28,7 @@ class ConnectRequest(BaseModel):
     clone: str = Field(default="", max_length=1000)
     model: str = Field(min_length=1, max_length=120, pattern=r"^[\w.:/-]+$")
     plan_only: bool = False
+    speed: Literal["fast", "careful"] = "fast"
 
 
 class ApproveRequest(BaseModel):
@@ -94,7 +95,7 @@ def read_setup(repo: Repository = Depends(require_repository)) -> dict[str, obje
     clones = hdr_setup.find_clones(repo.full_name)
     if choice.get("clone") and choice["clone"] not in clones:
         clones.insert(0, str(choice["clone"]))
-    return {"memory": ram, "graphics": card, "ollama": version, "models": hdr_setup.installed_models() if version else [], "suggestion": hdr_setup.suggest(ram, card), "clones": clones, "choice": choice}
+    return {"memory": ram, "graphics": card, "ollama": version, "models": hdr_setup.installed_models() if version else [], "suggestions": {speed: hdr_setup.suggest(ram, card, speed) for speed in ("fast", "careful")}, "clones": clones, "choice": choice}
 
 
 @router.post("/clone", dependencies=local)
@@ -116,11 +117,11 @@ def connect(request: ConnectRequest, repo: Repository = Depends(require_reposito
     _no_analysis(db, repo)
     try:
         folder = ready_folder(db, repo)
-        session = hdr_session.open_session(repo.id, repo.full_name, folder, request.clone, request.model, request.plan_only)
+        session = hdr_session.open_session(repo.id, repo.full_name, folder, request.clone, request.model, request.plan_only, request.speed)
         save_choice(repo.id, request.model_dump())
     except (HandoffError, SessionError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    log_audit_event(db, "HDR_CONNECTED", f"Asked HDR to connect to {repo.full_name}.", actor="local-maintainer", repository_id=repo.id, metadata={"model": request.model, "plan_only": request.plan_only})
+    log_audit_event(db, "HDR_CONNECTED", f"Asked HDR to connect to {repo.full_name}.", actor="local-maintainer", repository_id=repo.id, metadata={"model": request.model, "plan_only": request.plan_only, "speed": request.speed})
     db.commit()
     return session.view()
 
@@ -147,8 +148,8 @@ def commit(request: CommitRequest, repo: Repository = Depends(require_repository
 
 
 @router.post("/session/{action}", dependencies=local)
-def steer(action: Literal["stop", "undo", "redo", "next", "again", "read-more"], repo: Repository = Depends(require_repository), db: Session = Depends(get_db)) -> dict[str, object]:
-    work = {"stop": lambda found: found.stop(), "undo": lambda found: found.undo(), "redo": lambda found: found.undo(redo=True), "next": lambda found: found.go_on(), "again": lambda found: found.again(), "read-more": lambda found: found.read_more()}
+def steer(action: Literal["stop", "undo", "redo", "next", "again", "read-more", "careful"], repo: Repository = Depends(require_repository), db: Session = Depends(get_db)) -> dict[str, object]:
+    work = {"stop": lambda found: found.stop(), "undo": lambda found: found.undo(), "redo": lambda found: found.undo(redo=True), "next": lambda found: found.go_on(), "again": lambda found: found.again(), "read-more": lambda found: found.read_more(), "careful": lambda found: found.try_careful()}
     session = _act(repo, work[action])
     if action in {"undo", "redo"}:
         _record(db, repo, "HDR_COMMIT_UNDONE" if action == "undo" else "HDR_COMMIT_REDONE", f"{'Took back' if action == 'undo' else 'Put back'} a local HDR commit in {repo.full_name}.", {})

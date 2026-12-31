@@ -18,10 +18,12 @@ from typing import Any
 
 from app.services import hdr_setup
 from app.services.hdr_engine import FINDING_SECONDS, LOOK, Engine, EngineError, Lost, Model, OllamaModel, Stopped
+from app.services.hdr_fast import FastEngine
 from app.services.hdr_tools import HDR, ToolError, is_doc
 
 logger = logging.getLogger(__name__)
 READ_AT_ONCE, DAYS, CHECK_SECONDS = 8, 84, 10
+PLAN_SECONDS = 20  # Fast starts no other finding after this. The person can ask for more
 STAGE = {"PLAN": 0, "TEST": 1, "FIX": 2, "PROOF": 3, "COMMIT": 4}
 DONE = {"FIXED", "DOCS_FIXED"}
 make_model: Callable[[str], Model] = OllamaModel
@@ -52,9 +54,12 @@ def commits_per_day(clone: Path) -> list[int]:
 
 
 class Session:
-    def __init__(self, repository_id: int, full_name: str, folder: Path, clone: str, model: str, plan_only: bool) -> None:
+    def __init__(self, repository_id: int, full_name: str, folder: Path, clone: str, model: str, plan_only: bool, speed: str = "fast") -> None:
         self.repository_id, self.full_name, self.folder = repository_id, full_name, folder
         self.clone, self.model, self.plan_only = clone, model, plan_only
+        self.speed = speed
+        self.careful: Engine | None = None  # stands in for one finding, only after the person asked for it
+        self.careful_for: str | None = None
         self.id = f"{folder.name}-{time.time_ns()}"
         self.lock = threading.RLock()
         self.phase = "connecting"
@@ -167,7 +172,7 @@ class Session:
         if not hdr_setup.is_clone_of(clone, self.full_name):
             raise Refused("clone", f"That folder is not a clone of {self.full_name}.", "Choose the folder that `git clone` made for this repository.")
         try:
-            engine = Engine(self.folder / "handoff.json", clone, make_model(self.model), self._event)
+            engine = (FastEngine if self.speed == "fast" else Engine)(self.folder / "handoff.json", clone, make_model(self.model), self._event)
             engine.resume()
             state = self._state()
             if state.get("active"):  # left open when the app was closed
@@ -198,7 +203,7 @@ class Session:
     def _engine(self) -> Engine:
         if not self.engine:
             raise SessionError("HDR is not connected.")
-        return self.engine
+        return self.careful if self.careful and self.careful_for == self._current() else self.engine
 
     def _state(self) -> dict[str, Any]:
         path = self.folder / "state.json"
@@ -218,7 +223,7 @@ class Session:
         with self.lock:
             self.phase, self.started = "sorting", time.monotonic()
         try:
-            engine.plan(READ_AT_ONCE)
+            engine.plan(READ_AT_ONCE, PLAN_SECONDS if self.speed == "fast" else None)
         except (EngineError, HDR.Stop) as exc:
             if isinstance(exc, Lost):
                 raise
@@ -273,8 +278,13 @@ class Session:
                 self.attempt = data["attempt"]
             elif kind == "changed":
                 item.update(diff=data["diff"], cause=HDR.clean(data["cause"], 1500))
-                self.say("HDR", f"Try {data['attempt']} of {HDR.MAX_ATTEMPTS}. Changed the code and started all tests.")
+                self.say("HDR", f"Try {data['attempt']} of {self._engine().tries}. Changed the code and started all tests.")
                 self._stage(STAGE["PROOF"])
+            elif kind == "review":
+                self.say("HDR", "Checks its own change before the tests.")
+            elif kind == "rejected":
+                item["tries"].append({"diff": data["diff"], "cause": HDR.clean(data["cause"], 1500), "result": "HDR's own check found a problem.", "output": HDR.clean(data["why"], 1000)})
+                self.say("HDR", "Its own check found a problem, so it took the change back.", "failed")
             elif kind == "failed":
                 self.failing = True
                 why = "Other tests fail now." if "other tests fail" in data["output"] else "The new test still fails."
@@ -402,6 +412,25 @@ class Session:
             self.phase = "working"
         self._go(self._work)
 
+    def careful_model(self) -> str | None:
+        """What Careful would use for the finding that Fast gave up on. None when there is nothing to offer."""
+        if self.speed != "fast" or self.phase != "gaveup" or self.careful_for == self._current():
+            return None
+        return hdr_setup.careful_model(self.model)
+
+    def try_careful(self) -> None:
+        """One finding again, more slowly. Runs only when the person asks for it."""
+        with self.lock:
+            self._need("gaveup")
+            model, name = self.careful_model(), self._current()
+            if not model or not name or not self.engine:
+                raise SessionError("Careful was already used for this finding.")
+            self.careful = Engine(self.folder / "handoff.json", Path(self.engine.clone), make_model(model), self._event)
+            self.careful_for = name
+            self.say("YOU", f"Asked for Careful with {model}.")
+            self.phase = "working"
+        self._go(self._work)
+
     def again(self) -> None:
         with self.lock:
             self._need("stopped", "gaveup", "undone", "plans", "report")
@@ -448,17 +477,19 @@ class Session:
         self.closed.set()
         with self.lock:
             engine, phase, name = self.engine, self.phase, self._current()
-        if engine:
-            engine.stop()
+        for active in (engine, self.careful):
+            if active:
+                active.stop()
         if self.worker and self.worker.is_alive():
             self.worker.join(timeout=20)
         if engine and phase == "commit" and name:
             engine.drop(name, "You disconnected before you approved this change.")
-        if engine and isinstance(engine.model, OllamaModel):
-            try:
-                hdr_setup.ollama("/api/generate", {"model": self.model, "keep_alive": 0}, timeout=5)  # gives the memory back
-            except (OSError, ValueError):
-                pass
+        for active in (engine, self.careful):
+            if active and isinstance(active.model, OllamaModel):
+                try:
+                    hdr_setup.ollama("/api/generate", {"model": active.model.model, "keep_alive": 0}, timeout=5)  # gives the memory back
+                except (OSError, ValueError):
+                    pass
 
     # what the page shows
 
@@ -494,7 +525,7 @@ class Session:
             return {
                 "id": self.id, "repository_id": self.repository_id, "repository": self.full_name, "model": self.model, "plan_only": self.plan_only, "clone": self.clone, "phase": self.phase, "checks": [dict(row) for row in self.checks],
                 "problem": self.problem, "lost": self.lost, "sorting": self.sorting, "warnings": self.warnings, "test_command": command, "tests_before": baseline.get("summary"), "commits_per_day": self.commits,
-                "findings": findings, "chosen": self.chosen, "at": self.at, "stage": self.stage, "attempt": self.attempt, "max_attempts": HDR.MAX_ATTEMPTS, "failing": self.failing, "undone": list(self.undone), "log": self.log[-200:],
+                "findings": findings, "chosen": self.chosen, "at": self.at, "stage": self.stage, "attempt": self.attempt, "max_attempts": self._engine().tries if self.engine else HDR.MAX_ATTEMPTS, "speed": "careful" if self.careful_for and self.careful_for == self._current() else self.speed, "careful": self.careful_model(), "failing": self.failing, "undone": list(self.undone), "log": self.log[-200:],
                 "seconds": round(time.monotonic() - self.started) if self.started else None, "limit_seconds": FINDING_SECONDS, "folder": str(self.folder),
             }
 
@@ -519,7 +550,7 @@ def current(repository_id: int | None = None) -> Session | None:
     return found if found and (repository_id is None or found.repository_id == repository_id) else None
 
 
-def open_session(repository_id: int, full_name: str, folder: Path, clone: str, model: str, plan_only: bool) -> Session:
+def open_session(repository_id: int, full_name: str, folder: Path, clone: str, model: str, plan_only: bool, speed: str = "fast") -> Session:
     global _session
     with _lock:
         old = _session
@@ -527,12 +558,12 @@ def open_session(repository_id: int, full_name: str, folder: Path, clone: str, m
             raise SessionError(f"HDR is connected to {old.full_name}. Disconnect it on that Fixes page first.")
         if old and old.repository_id == repository_id and old.phase != "refused" and not old.lost:
             return old
-        if old and old.lost and old.repository_id == repository_id and old.model == model and old.engine and old.phase not in {"connecting", "sorting", "refused"}:
+        if old and old.lost and old.repository_id == repository_id and old.model == model and old.speed == speed and old.engine and old.phase not in {"connecting", "sorting", "refused"}:
             old.revive()
             return old
         if old:
             old.close()
-        _session = Session(repository_id, full_name, folder, clone, model, plan_only)
+        _session = Session(repository_id, full_name, folder, clone, model, plan_only, speed)
         if old and old.repository_id == repository_id and old.folder == folder:
             _session.items, _session.undone = old.items, old.undone
         _session.connect()

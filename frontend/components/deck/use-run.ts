@@ -46,7 +46,7 @@ export function useRun(session: HdrSession, send: Send, busy: boolean, gone: boo
     const approve = lost ? null : phase === "choose" ? (plan ? `Show ${count} ${things}` : `Approve ${count} ${things}`) : phase === "commit" ? "Approve commit" : phase === "gaveup" || phase === "stopped" ? follows : phase === "undone" ? "Show the report" : null;
     const minutes = session.seconds !== null && session.seconds >= 60 ? `, ${Math.floor(session.seconds / 60)} min` : "";
     const step = docs && stage === 2 ? "Writing the change" : ["Running all tests before the fix", "Proving the bug", session.attempt > 1 ? `Writing try ${session.attempt} of ${session.max_attempts}` : "Writing the smallest fix", "Running all tests", "Committing locally"][stage];
-    const status = lost ? "Connection lost" : { connecting: "Connecting", refused: "Not connected", sorting: `Reading findings${session.sorting ? `, ${session.sorting.done + 1} of ${session.sorting.total}` : ""}${minutes}`, choose: "Waiting for your choice", commit: "Waiting for your approval", stopped: "Stopped by you", gaveup: item?.tries.length ? "Stopped after 3 tries" : "Stopped without a fix", undone: "Undone", plans: "Plans are ready", report: "Finished", working: step + minutes }[phase];
+    const status = lost ? "Connection lost" : { connecting: "Connecting", refused: "Not connected", sorting: `Reading findings${session.sorting ? `, ${session.sorting.done + 1} of ${session.sorting.total}` : ""}${minutes}`, choose: "Waiting for your choice", commit: "Waiting for your approval", stopped: "Stopped by you", gaveup: item?.tries.length ? `Stopped after ${item.tries.length} ${item.tries.length === 1 ? "try" : "tries"}` : "Stopped without a fix", undone: "Undone", plans: "Plans are ready", report: "Finished", working: step + minutes }[phase];
     const hasCode = !!item && (docs ? shown === 2 && !!(item.whole || item.diff) : (phase === "gaveup" && item.tries.length > 0) || (phase !== "stopped" && phase !== "gaveup" && shown >= 1 && shown <= 3));
     const done = findings.filter(isDone), waits = phase === "choose" && (count === 0 || (needsTests && !tests));
     return {
@@ -55,7 +55,7 @@ export function useRun(session: HdrSession, send: Send, busy: boolean, gone: boo
       canApprove: !!approve && !waits && !busy, canStop: (phase === "working" || phase === "commit" || phase === "sorting") && !lost && !busy, canUndo: done.length > 0 && !lost && !busy && ["choose", "stopped", "gaveup", "report", "undone"].includes(phase), canRedo: phase === "undone" && !lost && !busy,
       toggle: (id: string) => { if (phase === "choose") setPicked(open.map((entry) => entry.id).filter((entry) => (entry === id ? !chosen.includes(id) : chosen.includes(entry)))); },
       look: (to: Stage) => setView(to === stage ? null : to),
-      act: (action: "approve" | "stop" | "undo" | "redo" | "again" | "read-more") => {
+      act: (action: "approve" | "stop" | "undo" | "redo" | "again" | "read-more" | "careful") => {
         if (action !== "approve") return void send(action);
         if (phase === "choose") return void send("approve", { ids: chosen, run_tests: needsTests && tests });
         if (phase === "commit" && item) return void send("commit", { id: item.id, print: item.print });
