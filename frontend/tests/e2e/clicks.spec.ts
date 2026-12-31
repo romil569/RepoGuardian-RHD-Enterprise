@@ -1,4 +1,8 @@
+import { mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { API } from "./setup";
 
 /** Clicks every control on every page and reports the ones that do nothing or cause an error. */
 const PAGES = ["/", "/chat", "/chat?q=Investigate%20issue%20%239", "/issues", "/issues?issue=9", "/pull-requests", "/releases", "/architecture", "/brief", "/history", "/history?report=current", "/fixes", "/review-queue", "/audit-log", "/repositories", "/settings"];
@@ -87,6 +91,23 @@ async function sandbox(context: BrowserContext) {
   await context.route((url) => !["127.0.0.1", "localhost"].includes(url.hostname), (route) => route.fulfill({ contentType: "text/html", body: "outside" }));
 }
 
+/** The app holds one HDR session at a time and the layouts share one server, so only one of them may press the buttons of Fixes at once. */
+const turn = join(tmpdir(), `repoguardian-fixes-${process.ppid}`);
+let mine = false;
+async function takeTurn(page: Page) {
+  while (!mine) {
+    try { mkdirSync(turn); mine = true; } catch { await page.waitForTimeout(500); }
+  }
+}
+/** What an earlier press or an earlier test connected would hide the choices on Fixes. */
+async function endSessions() {
+  for (const { id } of await (await fetch(`${API}/api/repositories`)).json()) await fetch(`${API}/api/repositories/${id}/hdr/session`, { method: "DELETE" });
+}
+test.afterEach(async () => {
+  if (mine) { await endSessions(); rmSync(turn, { recursive: true, force: true }); }
+  mine = false;
+});
+
 for (const path of PAGES) {
   test(`every control works on ${path}`, async ({ page, context }, info) => {
     test.setTimeout(1_800_000); // Overview has about 170 presses, each on a fresh page
@@ -100,7 +121,9 @@ for (const path of PAGES) {
     // 409 on a decision: another layout, which shares the server, decided the same item a moment earlier. The server must refuse the second one.
     const decided = (response: { status(): number; url(): string }) => response.status() === 409 && /\/action-recommendations\/\d+\/(approve|reject)$/.test(response.url());
     page.on("response", (response) => response.status() >= 400 && !decided(response) && problems.push(`${now}: ${response.status()} ${response.url()}`));
+    if (path === "/fixes") await takeTurn(page);
     const open = async () => {
+      if (path === "/fixes") await endSessions();
       await page.goto(path);
       await settle(page);
       if (path.includes("?q=")) await expect(page.locator("article").getByText("How this was answered")).toBeVisible();
