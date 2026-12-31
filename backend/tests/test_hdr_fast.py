@@ -16,6 +16,8 @@ from test_hdr_engine import GOOD_EDIT, GOOD_TEST, box, git, untouched  # noqa: F
 class Quick:
     """Answers from lists. The last answer repeats."""
 
+    cause = "It divides by three."
+
     def __init__(self, tests=(GOOD_TEST,), edits=(GOOD_EDIT,), reviews=("none",), right=None) -> None:
         self.tests, self.edits, self.reviews, self.asked = list(tests), list(edits), list(reviews), []
         self.right = right or {"right": "2", "expects": "2"}  # says no, but both results agree
@@ -27,7 +29,7 @@ class Quick:
         alive()
         self.asked.append(schema)
         if schema is hdr_fast.SORT:
-            return {"example": "", "cause": "It divides by three.", "category": "FIXABLE", "file": "src/calc.py", "line": 2, "change": "divide by two"}
+            return {"example": "", "cause": self.cause, "category": "FIXABLE", "file": "src/calc.py", "line": 2, "change": "divide by two"}
         if schema is hdr_fast.REVIEW:
             return {"asked": "", "why": "wrong for other inputs", "problem": self.take(self.reviews)}
         if schema is hdr_fast.RIGHT:
@@ -245,3 +247,16 @@ def test_a_doubted_change_that_the_model_keeps_is_shown_with_the_doubt(box) -> N
     result = fix(engine)
     assert result["status"] == "WAITING"
     assert result["risk"].startswith("Look closely: a second check by the model doubted this change. It said: wrong for other inputs")
+
+
+@pytest.mark.parametrize(("cause", "category"), [
+    ("The functions `half` and other_name are not defined in this file.", "NEEDS_INFO"),  # half is right there
+    ("double is not defined in this file, so the call fails.", "FIXABLE"),
+    ("half() divides by three. A default value is not defined.", "FIXABLE"),
+])
+def test_a_cause_that_the_file_contradicts_is_not_offered_as_a_fix(box, cause, category) -> None:  # noqa: F811
+    model = Quick()
+    model.cause = cause
+    engine = start(box, model)
+    row = next(item for item in HDR.read(engine.folder / "plan.json", "x")["findings"] if item["id"] == "ISSUE-1")
+    assert row["category"] == category

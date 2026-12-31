@@ -41,6 +41,8 @@ The engine was improved after that table. The two suggested pairs then ran again
 | `qwen3.5:4b`, Fast | 5 | 8 | 13 of 20 | 0 | 19 to 25 s | 24 to 25 s | 49 s |
 | `qwen3.5:9b`, Careful | 9 | 7 | 16 of 20 | 0 | 217 to 262 s | 56 to 82 s | 198 s |
 
+In the final check in Chrome on 31 December, HDR fixed a broken import that was planted in the test copy: plan 7 seconds, fix 8 seconds. It could not fix issue 1 of the test repository, "login fails", in two tries. The report gives no example address, and that may be the reason. The plan also called two findings fixable that were not: one was about code that does not exist, and one said that a function is missing although it is there. HDR now refuses the second kind. The causes in a plan are possible, not certain, and the Deck says so.
+
 One round before that, Careful let one wrong fix through. The second look that it now takes, and the rule that a test must use the example from the report, were added because of it. A model that fails usually fails safely: it writes no usable test, or its fix does not pass, and nothing is committed.
 
 ## Fix something

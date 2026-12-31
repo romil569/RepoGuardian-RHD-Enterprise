@@ -175,6 +175,7 @@ cause: one short sentence that explains exactly that wrong result. Read the docs
             place = self._place(item, {**found, "proof": ""})
             if place:
                 row |= place | {"proof": self.space.text(place["file"]).splitlines()[place["line"] - 1].strip()[:500]}
+                row |= self._contradiction(row)
             else:
                 row["category"] = "NEEDS_INFO"
         return row

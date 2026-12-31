@@ -254,7 +254,7 @@ function Choose({ run }: { run: Run }) {
   return (
     <div className="work" key="choose">
       <h2 className="work-title">{!run.open.length ? "Nothing to choose" : run.plan ? "Choose what HDR may plan" : "Choose what HDR may fix"}</h2>
-      <p className="work-lead">{!run.open.length ? `HDR found no ${run.fixable.length ? "other " : ""}finding that a small change can fix.${run.unread.length ? " It can read more findings." : ""}` : run.plan ? "Plan only: HDR reads the code and changes nothing." : "Nothing in your files changes until you approve."}</p>
+      <p className="work-lead">{!run.open.length ? `HDR found no ${run.fixable.length ? "other " : ""}finding that a small change can fix.${run.unread.length ? " It can read more findings." : ""}` : run.plan ? "Plan only: HDR reads the code and changes nothing. The causes below are possible, not certain. Check them yourself." : "Nothing in your files changes until you approve. The causes below are possible, not certain. Check them yourself."}</p>
       {warnings.length > 0 && <ul className="warn">{warnings.map((text) => <li key={text}>{text}</li>)}</ul>}
       {run.open.length > 0 && chosen.length === 0 && <p className="quiet">Select at least one finding on the left.</p>}
       <ol className="plans">{chosen.map((item) => <li key={item.id}><p><strong>{item.id}</strong>{place(item)}</p><p>{item.reason}</p><p className="plan-change">{item.change}</p></li>)}</ol>
