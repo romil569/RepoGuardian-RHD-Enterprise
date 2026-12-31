@@ -79,7 +79,7 @@ async function sandbox(context: BrowserContext) {
 
 for (const path of PAGES) {
   test(`every control works on ${path}`, async ({ page, context }, info) => {
-    test.setTimeout(900_000);
+    test.setTimeout(1_800_000); // Overview has about 170 presses, each on a fresh page
     await sandbox(context);
     const theme = info.project.name.endsWith("dark") ? "dark" : "light";
     await page.emulateMedia({ colorScheme: theme });

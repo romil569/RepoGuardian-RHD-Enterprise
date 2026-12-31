@@ -18,7 +18,7 @@
 | Area | Automated | For real | Deployed | Still needed |
 | --- | --- | --- | --- | --- |
 | Backend and API | Yes | Yes, on Windows and Linux | No | |
-| Web app | Yes, 128 browser tests in Chrome. One clicks every control in four layouts | Yes, in Chrome and Edge on Windows | No | Firefox, Safari and a screen reader |
+| Web app | Yes, 128 browser tests in Chrome. One clicks every control in four layouts | Yes, in Chrome and Edge on Windows. On 31 December 74 features, 24 HDR steps and every control on 15 pages were used in Chrome, which led to two fixes | No | Firefox, Safari and a screen reader |
 | Reading public repositories | Yes, against synthetic responses | Yes, four repositories compared with GitHub | No | |
 | Reading a private repository | Yes, against synthetic responses | **Not tested** | No | One analysis with your sign-in |
 | Posting approved comments and labels | Yes, against synthetic GitHub | **Not tested** | Off | Your decision to turn it on |
@@ -42,7 +42,7 @@ Run on 31 December 2026.
 
 | Command | Result |
 | --- | --- |
-| `pytest -q` in `backend`, Windows 11 | 601 passed. A few more were added after that and passed |
+| `pytest -q` in `backend` | 607 passed on Linux with the final code. 601 passed on Windows 11 with the version before the last fixes |
 | HDR plugin tests, Windows 11 | 36 passed, 1 skipped, which cannot run on Windows |
 | Product flow, sync, attack, access and HDR handoff tests on PostgreSQL 16, with migrations up, down and up | 81 passed |
 | `npm run lint`, `typecheck`, `build` (frontend) | Passed |
@@ -63,7 +63,7 @@ The browser tests cover the ten steps: open, connect, analyze, watch progress, r
 
 ## Risks to know about
 
-- Ratings and duplicate suggestions come from fixed rules. Read them as a reason to look, not as a decision. On repositories the rules had never seen, about 3 of 4 statements were right. See [evaluation.md](evaluation.md).
+- Ratings and duplicate suggestions come from fixed rules. Read them as a reason to look, not as a decision. On repositories the rules had never seen, 92.2% of the facts and 72.6% of the possible statements were right. See [evaluation.md](evaluation.md).
 - About 1 in 7 new questions did not reach the matching analysis. The app says when it guessed.
 - Everything that is open is read, up to 1,000 issues and 1,000 pull requests. Older closed work stops at 300 issues and 200 pull requests, and source at 600 files. The app says when a limit was reached.
 - Changed files are read for up to 100 open pull requests when you are signed in to GitHub, and 25 otherwise. The others are rated by their title, and the app says so.
