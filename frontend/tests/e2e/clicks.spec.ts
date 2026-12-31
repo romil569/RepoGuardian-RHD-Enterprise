@@ -130,11 +130,13 @@ for (const path of PAGES) {
         continue;
       }
       // One level deeper: what this control opened, in a dialog or in the page itself.
-      if (new URL(page.url()).pathname !== new URL(path, page.url()).pathname) continue;
+      const left = () => new URL(page.url()).pathname !== new URL(path, page.url()).pathname;
+      if (left()) continue;
+      await page.waitForLoadState("networkidle").catch(() => undefined);
+      await page.waitForTimeout(400);
+      if (left()) continue; // a slow computer opens the next page only now
       const opened = (await page.getByRole("dialog").count()) > dialogs;
       const inner = () => (opened ? page.getByRole("dialog").last() : scope);
-      await page.waitForLoadState("networkidle").catch(() => undefined);
-        await page.waitForTimeout(400);
       const known = new Set(list.map((item) => item.name));
       const inside = (await controls(inner()).catch(() => [])).filter((item) => !item.idle && !IRREVERSIBLE.test(item.name) && (opened || !known.has(item.name)) && (!item.asked || (asked += 1) <= 4) && (opened || often.set(item.name, (often.get(item.name) ?? 0) + 1).get(item.name)! <= 2)).slice(0, 30);
       for (const item of inside) {
