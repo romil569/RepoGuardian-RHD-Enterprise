@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RepoGuardian: know what your repository needs first</title>
+<meta name="description" content="A free, open source app that reads a GitHub repository, shows what needs attention with evidence, and can fix it on your own computer.">
+<link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="wrap"><strong><img src="icon.svg" alt="">RepoGuardian</strong><a href="#fix">Fixing</a><a href="#start">Get started</a><a href="privacy.html">Privacy</a><a href="https://github.com/romil569/RepoGuardian-RHD-Enterprise">Source code</a></header>
+<main id="main">
+  <section class="wrap top">
+    <h1>Know what your repository needs first.</h1>
+    <p class="lead">RepoGuardian reads the issues, pull requests, releases and code of a GitHub repository. It tells you what to look at first, and shows you why.</p>
+    <a class="button" href="#start">Get started on Windows</a>
+    <figure><img src="img/overview.png" width="1366" height="768" alt="The overview page: the health of a repository and the findings that need attention first."><figcaption>The overview, with a made-up sample repository.</figcaption></figure>
+  </section>
+  <section class="wrap labels">
+    <div><h2>It says how sure it is.</h2><p>Each statement has a label and a link to the issue, the pull request or the line of code it comes from.</p><p>We checked 403 statements about 15 repositories against the source. An AI did the checking, not a person.</p></div>
+    <dl>
+      <div><dt>Fact</dt><dd>Read directly from GitHub or the code. 200 of 217 were right.</dd></div>
+      <div><dt>Possible</dt><dd>A judgment made by fixed rules. 135 of 186 were right, so check these yourself.</dd></div>
+      <div><dt>Unknown</dt><dd>There is not enough data, and the report says so.</dd></div>
+    </dl>
+  </section>
+  <div class="switch" aria-hidden="true"></div>
+  <section class="deck" id="fix"><div class="wrap"><div class="spine">
+    <h2>Connect HDR, and the lights come on.</h2>
+    <p class="intro">HDR is the optional part that fixes what you choose. It uses a free AI model on your own computer. The Command Deck opens only when that connection is real.</p>
+    <figure><img src="img/deck.png" width="1366" height="768" alt="The Command Deck: a vertical beam through five rings, the change to the code, and buttons to approve or reject the commit."><figcaption>One fix in the sample repository, proven by its own test, waiting for a yes.</figcaption></figure>
+    <ol class="steps">
+      <li><h3>Plan</h3><p>HDR reads each finding and says what it can fix and what it cannot. You choose.</p></li>
+      <li><h3>Failing test</h3><p>It writes a test that fails because of the bug. If no test can show the bug, it stops.</p></li>
+      <li><h3>Fix</h3><p>It makes the smallest change it can, and tries at most three times.</p></li>
+      <li class="proof"><h3>Tests pass</h3><p>The new test passes, and no other test broke.</p></li>
+      <li class="you"><h3>Commit</h3><p>You read the change and approve or reject it. The commit stays on your computer. HDR never pushes, and you can undo it.</p></li>
+    </ol>
+  </div></div></section>
+  <section class="wrap after">
+    <h2>What to expect</h2>
+    <div class="pair">
+      <div><h3>It does</h3><ul><li>Run on your own computer, free of charge</li><li>Only read from GitHub, unless you turn writing on and approve each comment or label</li><li>Work fully without AI and without HDR</li><li>Keep reports, so you can compare, export and import them</li></ul></div>
+      <div><h3>It does not</h3><ul><li>Replace your judgment. In our check, HDR fixed 6 of 10 small bugs correctly</li><li>Fix code outside Python projects with pytest tests. Elsewhere HDR writes plans and corrects documents</li><li>Do a security audit</li><li>Have user accounts. It is made for one person on one computer</li></ul></div>
+    </div>
+  </section>
+  <section class="start" id="start"><div class="wrap">
+    <h2>Get started on Windows</h2>
+    <p>Install <a href="https://www.python.org/downloads/">Python 3.12</a> or newer and <a href="https://nodejs.org/">Node.js 22</a> or newer. Download the source code, open PowerShell in its folder and run:</p>
+    <pre><code>.\scripts\start-dev.ps1 -Setup</code></pre>
+    <p>The app opens at <code>http://127.0.0.1:3000</code>. Enter a public repository to begin. The README covers Linux, macOS and HDR.</p>
+  </div></section>
+</main>
+<footer class="wrap"><span>Free and open source, MIT License</span><a href="privacy.html">Privacy</a><a href="https://github.com/romil569/RepoGuardian-RHD-Enterprise">Source code</a></footer>
+</body>
+</html>

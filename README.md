@@ -52,7 +52,7 @@ HDR fixes findings that you choose. It uses [Ollama](https://ollama.com/download
 2. Open **Fixes** and press **Connect HDR**. When the connection is real, the Command Deck opens.
 3. Read the plan, tick what HDR may fix, and approve. HDR writes a test that fails, makes the smallest fix, runs all tests, and asks you before each local commit.
 
-HDR never pushes. The default is **Report only**. More in [hdr.md](docs/hdr.md).
+HDR never pushes. The default is **Report only**. It fixes code only in Python projects that have pytest tests. In other projects it writes plans and corrects documents. More in [hdr.md](docs/hdr.md).
 
 ## How it works
 

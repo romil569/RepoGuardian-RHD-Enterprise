@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy: RepoGuardian</title><meta name="description" content="What RepoGuardian stores, and what leaves your computer.">
+<link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="wrap"><strong><img src="icon.svg" alt=""><a href="index.html">RepoGuardian</a></strong><a href="https://github.com/romil569/RepoGuardian-RHD-Enterprise">Source code</a></header>
+<main id="main" class="wrap text">
+  <h1>Your data stays on your computer.</h1>
+  <p class="lead">RepoGuardian has no telemetry, no analytics and no account. This website sets no cookies and loads nothing from other websites.</p>
+  <h2>What is stored</h2>
+  <p>Repository details, issues, comments, pull requests, releases, commits, parts of source files, your questions and the answers. They are in a database file in the app's folder. Known kinds of tokens and keys are masked before anything is stored.</p>
+  <p>HDR keeps its plans, your approvals, test output and fix reports in the app's folder too.</p>
+  <h2>What leaves your computer</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>To</th><th>What</th><th>When</th></tr></thead>
+    <tbody>
+      <tr><td>GitHub</td><td>Requests for the repositories you add</td><td>When you analyze or refresh</td></tr>
+      <tr><td>GitHub</td><td>A comment or label</td><td>Only if you turned writing on and approved that comment or label</td></tr>
+      <tr><td>Groq, OpenRouter or OpenAI</td><td>Your question and the evidence for the answer</td><td>Only if you enter your own key. Never for private repositories, unless you allow it</td></tr>
+    </tbody>
+  </table></div>
+  <p>Ollama and its models run on your computer. HDR uses only those, never a cloud model.</p>
+  <h2>Tests that HDR runs</h2>
+  <p>HDR runs a project's own tests, after you allow it. RepoGuardian cannot control what those tests do, so allow this only for projects you trust.</p>
+  <h2>How to delete your data</h2>
+  <p>Press Remove on the Repositories page. This deletes the repository and everything made from it. The audit log keeps a line that this happened. To delete everything, delete the app's folder.</p>
+</main>
+<footer class="wrap"><span>Free and open source, MIT License</span><a href="index.html">Home</a></footer>
+</body>
+</html>

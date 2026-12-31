@@ -92,7 +92,8 @@ RHD never waits for HDR. The handoff is made after the report is saved. If it fa
 
 ## Limits
 
-- There is no sandbox. After you allow tests, the repository's test code runs with your user's rights. Allow tests only for repositories you trust. With Claude Code, keep its permission prompts on.
+- With a local model, HDR proves and fixes code only in **Python projects that already have pytest tests**. In other projects it still sorts the findings, writes plans and corrects documents.
+- There is no sandbox. After you allow tests, the repository's test code runs with your user's rights. So does the code that the model just wrote. A filter refuses code from the model that starts programs, uses the network or deletes files, but a filter can miss things. Allow tests only for repositories you trust. With Claude Code, keep its permission prompts on.
 - RHD's findings come from fixed rules and can be wrong. HDR checks each one in the code, and it can be wrong as well. Read the diff before you publish a fix.
 - RHD does not read the changed files of every open pull request, so HDR can miss that a fix already exists. The plan says when this applies.
 - The automatic file check covers Python syntax, relative Python imports, JSON, and links between documents. The model looks for other problems while reading.

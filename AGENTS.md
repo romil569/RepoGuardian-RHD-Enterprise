@@ -21,7 +21,9 @@ RepoGuardian analyzes GitHub repositories. RHD (Repository Health Director) is i
 | `frontend/app/`, `components/`, `lib/` | Next.js pages, components, API access |
 | `mcp-server/` | MCP tools over the API |
 | `agensi-skill/` | Separate skill package. It does not depend on the rest |
-| `hdr-skill/` | Claude Code plugin that fixes chosen findings in a local clone. See [docs/hdr.md](docs/hdr.md) |
+| `hdr-skill/` | HDR's rules: checks, plan, tests, commit, undo. Also a Claude Code plugin. See [docs/hdr.md](docs/hdr.md) |
+| `backend/app/services/hdr_session.py`, `hdr_engine.py`, `hdr_tools.py`, `hdr_setup.py` | HDR with a local Ollama model: the session, the steps, what the model may touch, and what the computer has |
+| `frontend/components/deck/` | The Command Deck. It opens only on a real HDR connection |
 | `backend/app/services/hdr_handoff.py`, `api/routes/hdr.py` | Handoff file for HDR and its result. RHD must work without them |
 
 ## Commands
