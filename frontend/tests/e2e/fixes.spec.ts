@@ -20,10 +20,19 @@ test("report only by default, and the choice can change", async ({ page }) => {
 test("send a finished report, copy the command, and read what HDR reports", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/fixes");
-  await page.getByRole("button", { name: "Send to HDR" }).click();
+  // Another test may have sent a report before, or may be analyzing right now.
+  let sent = "";
+  await expect(async () => {
+    const answer = page.waitForResponse((response) => response.url().endsWith("/hdr/handoff") && response.request().method() === "POST");
+    await page.getByRole("button", { name: "Send to HDR" }).click({ timeout: 3_000 });
+    const response = await answer;
+    expect(response.ok()).toBe(true);
+    sent = ((await response.json()) as { handoff: { id: string } }).handoff.id;
+  }).toPass({ timeout: 30_000 });
   const start = page.getByRole("region", { name: "Use Claude Code instead" });
   await expect(start).toContainText("RepoGuardian cannot start that itself");
   await start.getByText("Show the steps").click();
+  await expect(start).toContainText(sent); // the command of this report, not of an older one
   await start.getByRole("button", { name: "Copy the HDR command" }).click();
   await expect(start.getByRole("button", { name: "Copied" })).toBeVisible();
   const command = await page.evaluate(() => navigator.clipboard.readText());

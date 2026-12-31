@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -76,6 +77,15 @@ def test_send_to_hdr_uses_the_finished_report(api, work_dir):
     assert view["command"].startswith(f'claude "/hdr:fix {path}" --plugin-dir "') and "hdr-skill" in view["command"]
     events = {item["event_type"] for item in api.get("/api/audit-log", params={"limit": 100}).json()["items"]}
     assert "HDR_HANDOFF_CREATED" in events
+
+
+def test_of_two_reports_sent_in_one_second_the_later_one_counts(work_dir):
+    for name, age in (("20260101T120000Z-ffffffff", 5), ("20260101T120000Z-00000000", 0), ("20260101T115959Z-eeeeeeee", 0)):
+        folder = hdr_handoff._root(1) / name
+        folder.mkdir(parents=True)
+        (folder / "handoff.json").write_text("{}", encoding="utf-8")
+        os.utime(folder / "handoff.json", (1_800_000_000 - age,) * 2)
+    assert hdr_handoff._latest(1).name == "20260101T120000Z-00000000"
 
 
 def test_sending_needs_a_finished_report(api):

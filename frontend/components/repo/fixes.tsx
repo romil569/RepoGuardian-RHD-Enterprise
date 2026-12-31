@@ -86,7 +86,7 @@ function Fixes({ repository }: { repository: Repo }) {
             {data.problem && <Failure error={data.problem} />}
             {data.handoff ? <Findings data={data} repository={repository} /> : !data.problem && <Card><Empty title="Nothing has been sent to HDR">Press Connect HDR to use the finished report. RHD does not run again.</Empty></Card>}
             <Card title="After an analysis"><div className="px-4 pb-4 pt-1 sm:px-5"><ModeChoice hdr={hdr} data={data} /></div></Card>
-            {data.handoff && data.command && <Start data={data} repository={repository} />}
+            {data.handoff && data.command && hdr.busy !== "send" && <Start data={data} repository={repository} />}
           </div>
         )}
       </Loaded>

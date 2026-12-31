@@ -56,9 +56,15 @@ def _root(repository_id: int) -> Path:
     return work_root() / f"repository-{repository_id}"
 
 
+def _made(folder: Path) -> tuple[str, int]:
+    """The name holds the second. Two handoffs of one second are told apart by when the file was written."""
+    file = folder / "handoff.json"
+    return folder.name[:16], file.stat().st_mtime_ns if file.exists() else 0
+
+
 def _latest(repository_id: int) -> Path | None:
     root = _root(repository_id)
-    folders = sorted((path for path in root.iterdir() if path.is_dir() and FOLDER.fullmatch(path.name)), key=lambda path: path.name) if root.is_dir() else []
+    folders = sorted((path for path in root.iterdir() if path.is_dir() and FOLDER.fullmatch(path.name)), key=_made) if root.is_dir() else []
     return folders[-1] if folders else None
 
 
