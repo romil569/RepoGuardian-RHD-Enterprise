@@ -10,6 +10,7 @@ import re
 from collections import Counter
 from datetime import UTC, datetime
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import BlastRadiusFinding, CodeSymbolIndex, PRRiskAssessment, PullRequest, Repository
@@ -131,12 +132,19 @@ def assess_pr_risk(db: Session, repository_id: int, pr_number: int, persist: boo
     }
     if persist:
         columns = ("repository_id", "pull_request_id", "github_pr_number", "risk_level", "risk_score", "factors", "recommended_reviewers", "test_recommendations", "evidence_refs")
-        row = db.query(PRRiskAssessment).filter_by(repository_id=repository_id, pull_request_id=pr.id).one_or_none() or PRRiskAssessment()
-        for key in columns:
-            setattr(row, key, result[key])
-        row.created_at = datetime.now(UTC)
-        db.add(row)
-        db.commit()
+        for last in (False, True):
+            row = db.query(PRRiskAssessment).filter_by(repository_id=repository_id, pull_request_id=result["pull_request_id"]).one_or_none() or PRRiskAssessment()
+            for key in columns:
+                setattr(row, key, result[key])
+            row.created_at = datetime.now(UTC)
+            db.add(row)
+            try:
+                db.commit()
+                break
+            except IntegrityError:  # a second tab saved the same pull request a moment earlier, so update that row
+                db.rollback()
+                if last:
+                    raise
     return result
 
 

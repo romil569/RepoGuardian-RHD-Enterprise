@@ -90,7 +90,7 @@ In the last run of the 20 bugs, no wrong fix passed. In the run before, one wron
 
 | | |
 | --- | --- |
-| Tests | 644 backend and HDR tests, 132 browser tests and the MCP checks pass |
+| Tests | 646 backend and HDR tests, 132 browser tests and the MCP checks pass |
 | Speed on one laptop (RTX 5050 8 GB) | First results of a normal repository in about 6 seconds, the full report in about 17, a refresh in about 4 |
 | Tried for real | Windows 11, and read-only analyses of public repositories, compared with GitHub |
 | Not tried yet | Private repositories on live GitHub, posting to GitHub, CI on GitHub, a real cloud model, Firefox and Safari |

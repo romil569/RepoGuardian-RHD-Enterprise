@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from html import escape
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import ArchitectureArtifact, CodeSymbolIndex, Repository
@@ -44,7 +45,7 @@ def _graph(db: Session, repo: Repository) -> tuple[list[dict[str, Any]], list[di
     return modules, edges
 
 
-def generate_architecture_artifacts(db: Session, repository_id: int, conversation_id: str | None = None) -> dict[str, Any]:
+def generate_architecture_artifacts(db: Session, repository_id: int, conversation_id: str | None = None, again: bool = True) -> dict[str, Any]:
     repo = _repo(db, repository_id)
     modules, edges = _graph(db, repo)
     if not modules:
@@ -64,11 +65,17 @@ def generate_architecture_artifacts(db: Session, repository_id: int, conversatio
     system_nodes = [{"id": name, "label": name, "detail": f"{', '.join(layer['paths'][:2])}{'…' if len(layer['paths']) > 2 else ''} · {_files(layer['files'])}", "role": name} for name, layer in layers.items()]
     system_edges = [{"source": source, "target": target, "imports": count} for (source, target), count in between.items()]
     module_nodes = [{"id": module["id"], "label": module["id"], "detail": f"{module['role']} · {_files(module['files'])}", "role": module["role"]} for module in modules]
-    artifacts = [
-        _persist(db, repo, conversation_id, "SYSTEM", "Layers", system_nodes, system_edges, version),
-        _persist(db, repo, conversation_id, "MODULES", "Module dependencies", module_nodes, edges, version),
-    ]
-    db.commit()
+    try:
+        artifacts = [
+            _persist(db, repo, conversation_id, "SYSTEM", "Layers", system_nodes, system_edges, version),
+            _persist(db, repo, conversation_id, "MODULES", "Module dependencies", module_nodes, edges, version),
+        ]
+        db.commit()
+    except IntegrityError:  # another request drew the same version a moment earlier, so update its rows
+        db.rollback()
+        if not again:
+            raise
+        return generate_architecture_artifacts(db, repository_id, conversation_id, again=False)
     return {"status": "EVIDENCE_GROUNDED", "repository_id": repository_id, "evidence_version": version, "artifacts": artifacts}
 
 

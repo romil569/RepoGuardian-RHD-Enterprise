@@ -3,6 +3,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 
 import pytest
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.models import Issue, Repository
@@ -11,6 +13,7 @@ from app.evaluation.runner import run_evaluation
 from app.platform import model_gateway
 from app.platform.model_gateway import ModelGateway, ModelRequest
 from app.services.answers import answer_question, valid_narrative
+from app.services.architecture_inference import generate_architecture_artifacts
 from app.services.github_sync import connect_repository, sync_repository
 from app.services.pr_intelligence import assess_pr_risk
 
@@ -165,3 +168,31 @@ def test_a_model_may_only_pick_one_analysis_from_the_list(sample, monkeypatch, r
     monkeypatch.setattr(answers, "nearest_workflows", lambda *_: [])
     intent, _ = answers.understand(*sample, "Zzyzx quux with ghp_" + "a1B2c3D4e5" * 4)
     assert intent == expected and "a1B2c3D4e5" not in asked[0].prompt
+
+
+@pytest.mark.parametrize(("open_page", "table"), [
+    (lambda db, repo_id: assess_pr_risk(db, repo_id, 105)["github_pr_number"], "pr_risk_assessments"),
+    (lambda db, repo_id: len(generate_architecture_artifacts(db, repo_id)["artifacts"]), "architecture_artifacts"),
+])
+def test_two_tabs_that_open_the_same_page_both_get_an_answer(sample, tmp_path, open_page, table):
+    """The second one used to end in a server error, because the first had saved its row a moment earlier."""
+    db, repo_id = sample
+    engine = create_engine(f"sqlite:///{tmp_path / 'tabs.db'}")
+    raw = engine.raw_connection()
+    db.connection().connection.driver_connection.backup(raw.driver_connection)
+    raw.close()
+    with Session(engine) as first, Session(engine) as second:
+        first.execute(text(f"DELETE FROM {table}"))
+        first.commit()
+        answers = []
+
+        def other_tab(*_):
+            if not answers:
+                answers.append(None)
+                answers[0] = open_page(first, repo_id)
+
+        event.listen(second, "before_flush", other_tab)
+        assert open_page(second, repo_id) == answers[0]
+        rows = first.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar()
+        assert rows == (1 if table == "pr_risk_assessments" else 2)
+    engine.dispose()

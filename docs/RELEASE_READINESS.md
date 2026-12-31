@@ -42,7 +42,7 @@ Run on 31 December 2026.
 
 | Command | Result |
 | --- | --- |
-| `pytest -q` in `backend` | 607 passed on Linux with the final code. 601 passed on Windows 11 with the version before the last fixes |
+| `pytest -q` in `backend` | 609 passed on Linux with the final code. 601 passed on Windows 11 with the version before the last fixes |
 | HDR plugin tests, Windows 11 | 36 passed, 1 skipped, which cannot run on Windows |
 | Product flow, sync, attack, access and HDR handoff tests on PostgreSQL 16, with migrations up, down and up | 81 passed |
 | `npm run lint`, `typecheck`, `build` (frontend) | Passed |
