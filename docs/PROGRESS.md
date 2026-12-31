@@ -4,7 +4,7 @@ Read this first to resume the work. It holds no secrets. Last update: 31 Decembe
 
 ## Now
 
-**Speed work, requested on 31 December 2026, together with Gate 6 (release check).** The code for it is finished. The comparison of four local models on the same 10 bugs runs on the Windows laptop, then the whole app runs in Chrome and Edge.
+**Speed work, requested on 31 December 2026, together with Gate 6 (release check).** The code for it is finished. Four local models were compared on the same 10 bugs: Fast uses `qwen3.5:4b` (6 of 10), Careful `qwen3.5:9b` (7 of 10), and no wrong fix passed. See [hdr.md](hdr.md). The whole app is being tried in Chrome and Edge on the laptop.
 
 The owner approved going from gate to gate without stopping, as long as the checks of a gate pass. Still not allowed: pushing, publishing, posting, spending money, creating accounts, deleting the owner's files, and running code from other people's repositories.
 
@@ -26,7 +26,7 @@ The owner approved going from gate to gate without stopping, as long as the chec
 
 ## Next step
 
-Choose the models for Fast and Careful from the comparison, and write them into `hdr_setup.py` and `docs/hdr.md`. Then Gate 7 audit, Gate 8 fixes, Gate 9 handover.
+Run the final version on the laptop: the 10 bugs in Fast, the app in Chrome and Edge, and all tests. Then Gate 7 audit, Gate 8 fixes, Gate 9 handover.
 
 ## Open problems
 

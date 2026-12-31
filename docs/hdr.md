@@ -10,12 +10,29 @@ HDR shows a plan first. It asks you before it changes code, before it runs the p
 2. Install [Ollama](https://ollama.com/download), a free program that runs AI models on your computer, and start it.
 3. Open **Fixes** in RepoGuardian. It reads your computer's memory and suggests a model. Copy the command it shows and run it in a terminal.
 
-| Your computer | Suggested model | Download | License | HDR does |
+| How HDR works | Suggested model | Download | License | Needs |
 | --- | --- | --- | --- | --- |
-| Graphics card with 7 GB or more, or 15 GB of memory or more | `qwen3.5:9b` | 6.6 GB | Apache 2.0 | Plans and fixes |
-| Less | `qwen3.5:4b` | 3.4 GB | Apache 2.0 | Plans only |
+| **Fast** (default) | `qwen3.5:4b` | 3.4 GB | Apache 2.0 | Graphics card with 5 GB, or 15 GB of memory |
+| **Careful**, for hard bugs | `qwen3.5:9b` | 6.6 GB | Apache 2.0 | Graphics card with 7 GB, or 15 GB of memory |
 
-In our own check on one laptop with an RTX 5050 (8 GB), `qwen3.5:9b` fixed 6 of 10 small bugs correctly. `qwen3.5:4b` was not measured. You can pick any model that Ollama has on your computer.
+With less memory, HDR makes plans and writes no fixes. You can pick any model that Ollama has on your computer.
+
+Fast looks only at the related functions, asks the model few and short questions, and has two tries. If it fails, the page offers Careful. HDR never switches by itself. Careful looks at more code, works in smaller steps and has three tries. Both write a failing test first, run all tests afterwards and ask you before each commit.
+
+### What we measured
+
+On 31 December 2026, each model got the same 10 small bugs in a test repository made for this purpose. The laptop has an RTX 5050 with 8 GB and 24 GB of memory. "Wrong" means that a fix passed all tests of the project but failed a hidden one.
+
+| Model | Mode | On the graphics card | Load | First word | Words per second | Plan for 10 | Time per bug | Fixed | Wrong |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `qwen3.5:4b` | Fast | 3.4 GB, 100% | 14.9 s | 0.7 s | 47 | 24 s | 24 s | 6 of 10 | 0 |
+| `qwen3.5:9b` | Fast | 6.4 GB, 87% | 23.7 s | 1.1 s | 22 | 49 s | 54 s | 6 of 10 | 0 |
+| `bonsai-2:9b` | Fast | 3.1 GB, 100% | 9.1 s | 1.0 s | 72 | 29 s | 19 s | 5 of 10 | 0 |
+| `nemotron-3.5-bolt:e2b` | Fast | 1.8 GB, 100% | 10.7 s | 0.2 s | 90 | 9 s | 18 s | 2 of 10 | 0 |
+| `qwen3.5:4b` | Careful | not measured | 5.9 s | 0.4 s | 62 | 157 s | 43 s | 5 of 10 | 0 |
+| `qwen3.5:9b` | Careful | 6.7 GB, 83% | 19.7 s | 0.6 s | 25 | 258 s | 52 s | 7 of 10 | 0 |
+
+The first two rows ran on battery and the others on the charger, where the card is faster. Each row is one run, so a difference of one bug can be chance. "0 wrong" in 10 bugs does not mean that it cannot happen: in earlier practice rounds with other bugs, `qwen3.5:9b` twice made a wrong fix that passed. That is why you read every change before the commit.
 
 ## Fix something
 
@@ -33,7 +50,7 @@ In our own check on one laptop with an RTX 5050 (8 GB), `qwen3.5:9b` fixed 6 of 
 | Normal view | Shows the normal pages. HDR stays connected |
 | Disconnect | Ends the session. Finished commits stay |
 
-HDR gives up on a finding after 3 failed tries or 20 minutes, and says what it tried. **Plan only** never changes a file.
+HDR gives up on a finding after 2 failed tries in Fast, 3 in Careful, or 20 minutes, and says what it tried. **Plan only** never changes a file.
 
 ## Two modes
 
@@ -77,7 +94,7 @@ They are in `hdr-work/repository-<id>/<handoff id>/`, or under `HDR_WORK_DIR`. G
 
 A handoff with the wrong checksum or another format version is refused with an explanation. The text of possible security reports is left out, and text shaped like a credential is removed.
 
-RepoGuardian shows "Fixed" only when the result has a commit and a test that failed before and passes after. A docs change needs a commit and its diff.
+RepoGuardian shows a fix as committed only when the result has a commit and a test that failed before and passes after. A docs change needs a commit and its diff.
 
 RHD never waits for HDR. The handoff is made after the report is saved. If it fails, the report stays complete and the audit log says what happened.
 
@@ -86,7 +103,8 @@ RHD never waits for HDR. The handoff is made after the report is saved. If it fa
 - The model cannot run commands. It can only read, search and edit inside the chosen folder. RepoGuardian's own code creates the branch, runs the test command you allowed and makes the commit.
 - Text from issues and code is treated as data. It is shown as plain text, and instructions hidden in it cannot approve anything.
 - Every commit needs its own yes. The yes is tied to the exact change that was shown: if a file or the message changes afterwards, HDR refuses to commit.
-- A fix that changes or removes existing tests is refused.
+- A fix that changes or removes existing tests is refused. So is one that takes a check away or makes a function always give the same answer.
+- In Fast, the model checks the test and the change once more. If it doubts a change and still keeps it, you see the doubt next to the diff.
 - RepoGuardian talks to Ollama at `127.0.0.1` only. Models that Ollama runs in the cloud are not offered.
 - With Claude Code, only a message made up of `HDR …` lines approves anything. A hook refuses edits, commits, network tools and other programs until then, and pushes always. If the hook does not run, HDR stops.
 

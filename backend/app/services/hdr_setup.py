@@ -16,10 +16,10 @@ from urllib.request import ProxyHandler, Request, build_opener
 from app.services.hdr_handoff import PROJECT, HandoffError, work_root
 
 OLLAMA = "http://127.0.0.1:11434"
-# Size on disk and license as shown on ollama.com. Only the first was measured with HDR, see docs/hdr.md.
+# Size on disk and license as shown on ollama.com. Measured on one laptop with 10 bugs, see docs/hdr.md.
 MODELS: dict[str, dict[str, Any]] = {
-    "qwen3.5:9b": {"size": 6_600_000_000, "license": "Apache License 2.0", "note": "Fixed 6 of 10 test bugs in our own check."},
-    "qwen3.5:4b": {"size": 3_400_000_000, "license": "Apache License 2.0", "note": "Not measured with HDR."},
+    "qwen3.5:9b": {"size": 6_600_000_000, "license": "Apache License 2.0", "note": "Careful: fixed 7 of 10 test bugs in our own check."},
+    "qwen3.5:4b": {"size": 3_400_000_000, "license": "Apache License 2.0", "note": "Fast: fixed 6 of 10 test bugs in our own check."},
 }
 FIXES_WITH, PLANS_WITH, FAST = "qwen3.5:9b", "qwen3.5:4b", "qwen3.5:4b"
 GB = 1024**3
@@ -107,7 +107,9 @@ def graphics() -> dict[str, Any] | None:
 def suggest(ram: int | None, card: dict[str, Any] | None, speed: str = "careful") -> dict[str, Any]:
     """Plan-only is offered where writing fixes would be too slow or would not fit."""
     room = card["memory"] if card else 0
-    if room >= 7 * GB or (ram or 0) >= 15 * GB:
+    if speed == "fast" and 5 * GB <= room < 7 * GB:
+        name, plan_only, reason = FAST, False, "This graphics card has enough memory for the small, fast model."
+    elif room >= 7 * GB or (ram or 0) >= 15 * GB:
         name, plan_only = FAST if speed == "fast" else FIXES_WITH, False
         reason = "This computer has enough memory to write fixes." if room >= 7 * GB else "This computer has enough memory to write fixes, but no fast graphics card was found, so it can be slow."
     elif (ram or 0) >= 7 * GB:

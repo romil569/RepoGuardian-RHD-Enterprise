@@ -82,7 +82,7 @@ One reader marked all statements: the AI agent that wrote the rules. The maintai
 
 ## Fixing bugs with HDR and a local model
 
-`qwen3.5:9b` through Ollama corrected 6 of 10 bugs in a small test repository made for this purpose. See [hdr.md](hdr.md).
+In a small test repository made for this purpose, `qwen3.5:4b` in Fast corrected 6 of 10 bugs and `qwen3.5:9b` in Careful 7 of 10. No wrong fix passed in these runs. The table with all models and times is in [hdr.md](hdr.md).
 
 ## Feedback from maintainers
 

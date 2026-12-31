@@ -285,6 +285,9 @@ def test_the_computer_decides_the_suggestion() -> None:
     gb = hdr_setup.GB
     assert hdr_setup.suggest(24 * gb, {"name": "RTX", "memory": 8 * gb})["plan_only"] is False
     assert hdr_setup.suggest(16 * gb, None)["model"] == "qwen3.5:9b"
+    small = {"name": "card", "memory": 6 * gb}
+    assert hdr_setup.suggest(8 * gb, small, "fast") | {"reason": ""} == {"model": "qwen3.5:4b", "plan_only": False, "reason": "", "size": 3_400_000_000, "license": "Apache License 2.0", "command": "ollama pull qwen3.5:4b"}
+    assert hdr_setup.suggest(8 * gb, small)["plan_only"]
     assert hdr_setup.suggest(8 * gb, None)["plan_only"] is True
     assert "could not be read" in hdr_setup.suggest(None, None)["reason"]
     assert (hdr_setup.memory() or 0) > gb

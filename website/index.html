@@ -32,7 +32,7 @@
     <ol class="steps">
       <li><h3>Plan</h3><p>HDR reads each finding and says what it can fix and what it cannot. You choose.</p></li>
       <li><h3>Failing test</h3><p>It writes a test that fails because of the bug. If no test can show the bug, it stops.</p></li>
-      <li><h3>Fix</h3><p>It makes the smallest change it can, and tries at most three times.</p></li>
+      <li><h3>Fix</h3><p>It makes the smallest change it can, and tries two or three times at most.</p></li>
       <li class="proof"><h3>Tests pass</h3><p>The new test passes, and no other test broke.</p></li>
       <li class="you"><h3>Commit</h3><p>You read the change and approve or reject it. The commit stays on your computer. HDR never pushes, and you can undo it.</p></li>
     </ol>
@@ -41,7 +41,7 @@
     <h2>What to expect</h2>
     <div class="pair">
       <div><h3>It does</h3><ul><li>Run on your own computer, free of charge</li><li>Only read from GitHub, unless you turn writing on and approve each comment or label</li><li>Work fully without AI and without HDR</li><li>Keep reports, so you can compare, export and import them</li></ul></div>
-      <div><h3>It does not</h3><ul><li>Replace your judgment. In our check, HDR fixed 6 of 10 small bugs correctly</li><li>Fix code outside Python projects with pytest tests. Elsewhere HDR writes plans and corrects documents</li><li>Do a security audit</li><li>Have user accounts. It is made for one person on one computer</li></ul></div>
+      <div><h3>It does not</h3><ul><li>Replace your judgment. In our check, HDR fixed 6 of 10 small bugs in Fast mode and 7 of 10 in Careful mode</li><li>Fix code outside Python projects with pytest tests. Elsewhere HDR writes plans and corrects documents</li><li>Do a security audit</li><li>Have user accounts. It is made for one person on one computer</li></ul></div>
     </div>
   </section>
   <section class="start" id="start"><div class="wrap">
