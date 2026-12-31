@@ -131,6 +131,10 @@ def weak_test(source: str, said: str, code: str) -> str | None:
     have = {str(node.value) for node in ast.walk(tree) if isinstance(node, ast.Constant)}
     if wanted and not any(number in value or (value.replace(".", "", 1).isdigit() and float(value) == float(number)) for number in wanted for value in have):
         return f"The finding names the right result: {', '.join(sorted(wanted))}. Use the finding's own example, with that result."
+    # A test about something else can pass its fix, while the reported bug stays.
+    quoted = {text for pair in re.findall(r"\"([^\"\n]{2,60})\"|(?<!\w)'([^'\n]{2,60})'(?!\w)|“([^”\n]{2,60})”|`([\w][^`\n._()=<>{}\[\]/-]{1,60})`", said) for text in pair if text and text not in code}
+    if quoted and not any(text.lower() in value.lower() for text in quoted for value in have):
+        return f"It uses nothing from the finding's own example: {', '.join(sorted(quoted)[:4])}. Test exactly what the finding reports."
     return None
 
 

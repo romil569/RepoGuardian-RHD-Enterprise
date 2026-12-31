@@ -15,7 +15,7 @@ from pathlib import Path
 from posixpath import relpath
 from typing import Any
 
-from app.services.hdr_engine import CATEGORIES, FIX, SYSTEM, Engine, EngineError, Lost, Model, OllamaModel, Stopped, module_of, one_line, schema, text
+from app.services.hdr_engine import CATEGORIES, FIX, REVIEW, SYSTEM, Engine, EngineError, Lost, Model, OllamaModel, doubted, module_of, one_line, schema, text
 from app.services.hdr_tools import ToolError, Workspace, is_doc, is_test
 
 PLAN_CODE, FIX_CODE = 6000, 9000  # characters of code in one question
@@ -25,7 +25,6 @@ SORT = schema(example=text(300), cause=text(400), category={"type": "string", "e
 EDITS = FIX["properties"]["edits"]
 BOTH = schema(example=text(300), cause=text(400), test_code=text(3000), edits=EDITS, commit_message=text(150), risk=text(300))
 RIGHT = schema(rule=text(300, 10), steps=text(700, 10), right=text(120, 1), expects=text(120, 1), same="boolean")
-REVIEW = schema(asked=text(300), why=text(300), problem={"type": "string", "enum": ["none", "test", "fix"]})
 # How a test fails when the test itself is wrong. A report that names the same error is about the code.
 BROKEN_TEST = {
     "ImportError": r"\b(?:ImportError|ModuleNotFoundError)\b", "NameError": r"\bNameError\b", "fixture": r"fixture '[^']+' not found",
@@ -220,7 +219,7 @@ cause: one short sentence that explains exactly that wrong result. Read the docs
                     done, problem = self._prove(name, answer, failed + 1)
                     if done and change in doubts:
                         # The model stays with its change after hearing the doubt. The person decides, and sees the doubt.
-                        return self._waiting(name, {**answer, "risk": f"Look closely: a second check by the model doubted this change. It said: {doubts[change]} {answer['risk']}"}, done)
+                        return self._waiting(name, doubted(answer, doubts[change]), done)
                     if done:
                         problem = self._look_again(item, failing or "")
                     if done and problem:
@@ -286,33 +285,6 @@ same: true when right and expects are the same result. If the test expects what 
         if seen["same"] is True or not right or right == expects or not expects or expects not in re.sub(r"\W+", "", self.space.text(path)).lower():
             return ""  # a "no" counts only with two results that differ, when the test really asserts one of them
         return f"The test expects the wrong result: {str(seen['expects'])[:120]}. The rule is: {str(seen['rule'])[:300]} Right would be: {str(seen['right'])[:120]}"
-
-    def _look_again(self, item: dict[str, Any], failing: str) -> str:
-        """A second look by the model at the finished change. It can only doubt: a yes still needs every test to pass."""
-        self.emit("review", {"id": item["id"]})
-        if module_of(item):
-            return ""
-        tests = "\n\n".join(self.space.text(path) for path in self.space.before if is_test(path))
-        try:
-            seen = self.ask([*self._start(), {"role": "user", "content": f"""{self._describe(item)}
-
-Someone proposes this change:
-{self.space.diff()[:5000]}
-
-And this new test, which failed before the change:
-{tests[:2500]}
-{failing[-600:]}
-
-Check the code as it is after the change: the lines with + are in, the lines with - are gone. That the old code had a bug is not a problem of the change.
-asked: the right result that the finding asks for, in its own words.
-problem is test when the test expects something that the finding does not say, for example a value that the finding never mentions and that does not follow from it.
-problem is fix when the change removes or loosens a check, is wrong for other inputs, only satisfies this one test, removes something that is still needed, or fixes another problem.
-Otherwise problem is none. why: one short sentence."""}], REVIEW)
-        except (Lost, Stopped):
-            raise
-        except EngineError:
-            return "fix: the change could not be checked."
-        return "" if seen["problem"] == "none" else f"{seen['problem']}: {str(seen['why'])[:400]}"
 
     def _prove(self, name: str, answer: dict[str, Any], attempt: int) -> tuple[str, str]:
         self.emit("changed", {"id": name, "attempt": attempt, "diff": self.space.diff(), "cause": str(answer["cause"])[:1500]})
