@@ -4,33 +4,35 @@ Read this first to resume the work. It holds no secrets. Last update: 31 Decembe
 
 ## Now
 
-**Gate 4 (RHD, normal look, accuracy numbers): in progress.** Never pass a gate without the owner's yes.
+**Gate 6 (release check): in progress.** On 31 December 2026 the owner approved going from gate to gate without stopping, as long as the checks of a gate pass. Still not allowed: pushing, publishing, posting, spending money, creating accounts, deleting the owner's files, and running code from other people's repositories.
 
 ## Done
 
 | Gate | Result | Where to look |
 | --- | --- | --- |
 | 1 Plan | Approved, with the list of files to change, add or delete | Plan document |
-| 2 Design | "Reactor" chosen: vertical beam and 5 rings, wide enough for code. Prototype with sample data | commits `f67398f`, `781b227` |
-| 3 HDR test | `qwen3.5:9b` through Ollama fixed 6 of 10 bugs. HDR asks before every commit and never pushes | commits `6eb15fb`, `99b511e`, `f702919`, [hdr.md](hdr.md) |
-| 4 RHD | Labelled statements with evidence, side panel, saved report history, export, import, clear error messages | commits `8bee8bb` to `7cb0809`, [evaluation.md](evaluation.md) |
+| 2 Design | "Reactor" chosen: vertical beam and 5 rings, wide enough for code | commits `f67398f`, `781b227` |
+| 3 HDR test | `qwen3.5:9b` through Ollama fixed 6 of 10 bugs, so fixing is not marked as experimental | commits `6eb15fb`, `99b511e`, `f702919` |
+| 4 RHD | "Fact" statements: 200 of 217 correct (92%) in three rounds with 15 repositories. The target of 95% was missed, so the two weak kinds are now "possible" | [evaluation.md](evaluation.md) |
+| 5 HDR and Deck | Connect HDR with three real checks, plan, approve, stop, undo, put back, one yes per commit, fix report, Command Deck with real data | [hdr.md](hdr.md), `frontend/tests/e2e/deck.spec.ts` |
 
 ## Next step
 
-See "Now". Then Gate 5: finished HDR, the connection and the Command Deck. Then Gate 6: release check.
+See "Now". Then Gate 7 audit, Gate 8 fixes, Gate 9 handover.
 
 ## Open problems
 
-- "Possible" statements are judgments and are often wrong. See [evaluation.md](evaluation.md).
+- "Possible" statements are judgments and are often wrong: 135 of 186 were right (73%).
+- The accuracy numbers come from one AI reader, not from a person.
 
 ## Not tested yet
 
-- Approved writes to GitHub, private repositories, Firefox, a clean Windows PC with only the README.
+- Approved writes to GitHub, private repositories, Firefox (not installed).
 - HDR through the real Claude Code in the finished app.
 
 ## Needed from the owner
 
-- Yes or no at the end of each gate.
+- Nothing to go on. The final report lists the steps that only the owner can do.
 
 ## Where the code is
 

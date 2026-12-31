@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { COMMITS } from "./sample";
 import type { Beamed, Entry } from "./use-run";
 
 type Props = {
   state: Beamed; surge: number; /** The newest event from HDR. Each new one sends one pulse. */ event: Entry | undefined;
   /** Places on the beam, 0 (RHD) to 1 (HDR): the stage HDR is in, the failing test, the tests that prove the fix, and where a plan-only beam ends. */
   now: number; failing: number; proof: number; end: number;
+  /** Commits per day of the clone, oldest first. */ commits: number[];
 };
 
 const CYAN = [0, 229, 255], MAGENTA = [255, 43, 214], LIME = [182, 255, 60], RED = [255, 77, 94];
@@ -15,7 +15,7 @@ const mix = (a: number[], b: number[], t: number) => a.map((value, index) => val
 const css = (color: number[], alpha: number) => `rgba(${color.map(Math.round).join(",")},${alpha.toFixed(3)})`;
 const beat = (x: number) => (x < 0.18 ? -0.12 * Math.sin((x / 0.18) * Math.PI) : x < 0.34 ? (x - 0.18) / 0.16 : x < 0.52 ? 1 - ((x - 0.34) / 0.18) * 1.38 : x < 0.68 ? -0.38 + ((x - 0.52) / 0.16) * 0.38 : 0);
 const bell = (distance: number, width: number) => Math.exp(-((distance / width) ** 2));
-const PEAK = Math.max(...COMMITS), STOPS = 28;
+const STOPS = 28;
 const REST: Record<Beamed, number> = { idle: 0.1, working: 0.2, failed: 0.2, proven: 0.16, stopped: 0.03, lost: 0 };
 /** Dust in the shaft. Golden-angle steps spread it evenly without a random look on each load. */
 const DUST = Array.from({ length: 38 }, (_, index) => ({ along: (index * 0.618) % 1, angle: index * 2.4, out: 0.45 + ((index * 0.37) % 1) * 0.6 }));
@@ -25,19 +25,19 @@ const DUST = Array.from({ length: 38 }, (_, index) => ({ along: (index * 0.618) 
  * HDR reports an event: a pulse runs to the current stage, and then the beam comes to rest again.
  */
 export function Beam(props: Props) {
-  const { state, surge, event, now: place, failing, proof, end } = props;
+  const { state, surge, event, now: place, failing, proof, end, commits } = props;
   const ref = useRef<HTMLCanvasElement>(null);
-  const live = useRef({ state, place, failing, proof, end, energy: 0.1, fail: 0, proven: 0, cut: 0, limit: end, shift: 0, phase: 0, surgedAt: -1e9, lastSurge: surge, lastEvent: event?.id ?? -1, pulses: [] as { at: number; to: number; up: boolean; colour: number[] }[] });
+  const live = useRef({ commits, state, place, failing, proof, end, energy: 0.1, fail: 0, proven: 0, cut: 0, limit: end, shift: 0, phase: 0, surgedAt: -1e9, lastSurge: surge, lastEvent: event?.id ?? -1, pulses: [] as { at: number; to: number; up: boolean; colour: number[] }[] });
   useEffect(() => {
     const it = live.current;
-    Object.assign(it, { state, place, failing, proof, end });
+    Object.assign(it, { commits, state, place, failing, proof, end });
     if (surge !== it.lastSurge) { it.lastSurge = surge; it.surgedAt = performance.now(); }
     if (event && event.id !== it.lastEvent) {
       it.lastEvent = event.id;
       it.energy = Math.min(1, it.energy + 0.7);
       it.pulses = [...it.pulses.slice(-3), { at: performance.now(), to: event.actor === "RHD" ? 0.08 : place, up: !!event.up, colour: event.tone === "failed" ? RED : [215, 248, 255] }];
     }
-  }, [state, surge, event, place, failing, proof, end]);
+  }, [state, surge, event, place, failing, proof, end, commits]);
 
   useEffect(() => {
     const canvas = ref.current, pen = canvas?.getContext("2d");
@@ -63,7 +63,7 @@ export function Beam(props: Props) {
       it.limit += (it.end - it.limit) * ease;
       it.shift += still ? 0 : step * it.energy * 2.4;
       it.phase += still ? 0 : step * (0.16 + it.energy * 2);
-      const middle = across / 2, radius = across * 0.4, spot = it.proof * along, broken = it.failing * along, days = COMMITS.length;
+      const middle = across / 2, radius = across * 0.4, spot = it.proof * along, broken = it.failing * along, days = Math.max(1, it.commits.length), peak = Math.max(1, ...it.commits);
       const since = (now - it.surgedAt) / 1000, front = still ? 1e9 : Math.max(0, since) * along * 0.95, swell = since < 0 || still ? 0 : Math.exp(-since * 1.1) * Math.min(1, since * 6);
       const breath = still ? 1 : 1 + 0.05 * Math.sin(now / 1500);
       it.pulses = still ? [] : it.pulses.filter((pulse) => now - pulse.at < 1700);
@@ -105,7 +105,7 @@ export function Beam(props: Props) {
       const span = Math.min(radius, 120);
       const height = (x: number, strand: number) => {
         const at = (x / along) * 26 - it.shift + days * 40, day = Math.floor(at) % days, edge = Math.sqrt(Math.max(0, Math.sin((x / along) * Math.PI)));
-        const heart = strand > 1 ? 0 : -beat(at - Math.floor(at)) * (COMMITS[day] / PEAK) * span * (0.2 + 0.6 * it.energy) * (strand ? 0.55 : 1);
+        const heart = strand > 1 ? 0 : -beat(at - Math.floor(at)) * ((it.commits[day] ?? 0) / peak) * span * (0.2 + 0.6 * it.energy) * (strand ? 0.55 : 1);
         // Two strands wind around the beam, half a turn apart.
         const wind = strand < 2 ? 0 : Math.sin(x * 0.021 - it.phase * 1.6 + (strand - 2) * Math.PI) * span * (0.1 + 0.2 * it.energy);
         const jag = it.fail * bell(x - broken, along * 0.075) * Math.sin(x * 0.9 + it.phase * 6 + strand) * Math.sin(x * 0.37) * span * (0.26 + 0.34 * it.energy);

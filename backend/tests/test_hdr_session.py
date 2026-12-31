@@ -212,7 +212,7 @@ def test_three_failed_tries_end_with_an_explanation(desk) -> None:
     assert view["phase"] == "gaveup" and len(item["tries"]) == 3 and "3 attempts failed" in item["stopped_because"] and desk.untouched()
     assert all(entry["diff"] and entry["output"] for entry in item["tries"])
     desk.do("next")
-    assert desk.until("report")["findings"] and desk.branches() == ["hdr/issue-18", "main"]
+    assert desk.until("report")["findings"] and desk.branches() == ["main"]
 
 
 def test_ollama_that_goes_away_is_noticed_and_the_choice_is_kept(desk) -> None:

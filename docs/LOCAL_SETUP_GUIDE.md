@@ -47,7 +47,7 @@ Edit `backend\.env`, then stop and start.
 | No model at all | `AI_PROVIDER_MODE=deterministic` |
 | Post approved comments and labels | `GITHUB_WRITE_MODE=enabled` and `ALLOWED_WRITE_REPOSITORY=owner/name`. Each change still needs your approval |
 | Ask for a token before showing data | `API_ACCESS_TOKEN`, at least 16 random characters |
-| Fix findings with HDR | See [Set up once](hdr.md#set-up-once). It is optional |
+| Fix findings with HDR | No setting. See [Set up once](hdr.md#set-up-once) |
 | Refresh on a schedule | `REPO_SYNC_INTERVAL_MINUTES=60` |
 
 You can also keep these settings in `RepoGuardian.env` next to the project folder. They take priority.

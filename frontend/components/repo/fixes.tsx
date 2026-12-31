@@ -1,15 +1,16 @@
 "use client";
 
-import { Check, Copy, RefreshCw, Wrench } from "lucide-react";
+import { Check, Copy, Download, RefreshCw, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Loaded, Page, WithRepository } from "@/components/app/page";
 import { useApp } from "@/components/app/provider";
 import { Badge, Button, Card, Empty, Failure, Outside, PageHeader, Segments, type Tone } from "@/components/ui";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, downloadFrom } from "@/lib/api";
 import { ago, count, words } from "@/lib/format";
 import type { Hdr, HdrFinding, Repo } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
+import { HdrConnection } from "./hdr-connection";
 
 const MODES: { value: Hdr["mode"]; label: string }[] = [{ value: "REPORT_ONLY", label: "Report only" }, { value: "REPORT_AND_FIX", label: "Report + Fix" }];
 
@@ -38,7 +39,7 @@ function ModeChoice({ hdr, data }: { hdr: Control; data: Hdr }) {
   return (
     <div>
       <Segments label="After an analysis" value={data.mode} options={MODES} onChange={(mode) => { if (mode !== data.mode && !hdr.busy) void hdr.setMode(mode); }} />
-      <p className="mt-2 text-[13px] text-muted">{data.mode === "REPORT_ONLY" ? "An analysis ends with the report. Nothing is prepared for HDR unless you send it." : "After each analysis, the findings are prepared for HDR automatically. You still start HDR yourself, with one command."}</p>
+      <p className="mt-2 text-[13px] text-muted">{data.mode === "REPORT_ONLY" ? "An analysis ends with the report. Nothing is sent to HDR unless you do it." : "After each analysis, the findings are prepared for HDR automatically. HDR still starts only when you connect it."}</p>
     </div>
   );
 }
@@ -75,16 +76,17 @@ function Fixes({ repository }: { repository: Repo }) {
       <PageHeader
         title="Fixes"
         description="HDR fixes the findings you choose, in a copy of the repository on your computer. It never pushes to GitHub."
-        actions={available && <><Button icon={RefreshCw} onClick={hdr.from.reload}>Update status</Button><Button tone="primary" icon={Wrench} busy={hdr.busy === "send"} onClick={() => void hdr.send()}>Send to HDR</Button></>}
+        actions={available && <><Button icon={RefreshCw} onClick={hdr.from.reload}>Update status</Button><Button icon={Wrench} busy={hdr.busy === "send"} onClick={() => void hdr.send()}>Send to HDR</Button></>}
       />
       {hdr.error && <div className="mb-5"><Failure error={hdr.error} /></div>}
       <Loaded from={hdr.from} rows={6}>
         {(data) => !data.available ? <Card><Empty title="HDR is not available here">It works with RepoGuardian on your own computer only.</Empty></Card> : (
           <div className="space-y-5">
-            <Card title="After an analysis"><div className="px-4 pb-4 pt-1 sm:px-5"><ModeChoice hdr={hdr} data={data} /></div></Card>
+            {data.analyzed && <HdrConnection repository={repository} />}
             {data.problem && <Failure error={data.problem} />}
+            {data.handoff ? <Findings data={data} repository={repository} /> : !data.problem && <Card><Empty title="Nothing has been sent to HDR">Press Connect HDR to use the finished report. RHD does not run again.</Empty></Card>}
+            <Card title="After an analysis"><div className="px-4 pb-4 pt-1 sm:px-5"><ModeChoice hdr={hdr} data={data} /></div></Card>
             {data.handoff && data.command && <Start data={data} repository={repository} />}
-            {data.handoff ? <Findings data={data} /> : !data.problem && <Card><Empty title="Nothing has been sent to HDR">Press Send to HDR to use the finished report. RHD does not run again.</Empty></Card>}
           </div>
         )}
       </Loaded>
@@ -105,30 +107,31 @@ function CopyLine({ label, text }: { label: string; text: string }) {
 
 function Start({ data, repository }: { data: Hdr; repository: Repo }) {
   return (
-    <Card title={data.result ? "Continue HDR" : "Start HDR"}>
+    <Card title="Use Claude Code instead">
       <div className="px-4 pb-4 sm:px-5">
-        <p className="text-muted">RepoGuardian cannot start HDR itself. HDR runs in Claude Code on this computer, with your own Claude account.</p>
+        <p className="text-muted">Optional. HDR can also run in Claude Code on this computer, with your own Claude account. RepoGuardian cannot start that itself.</p>
         {data.handoff?.older_than_report && <p className="mt-3 rounded-lg bg-info-soft px-3 py-2 text-info">There is a newer report than the one sent. Press Send to HDR to use it.</p>}
+        <details className="mt-3"><summary className="cursor-pointer font-medium">Show the steps</summary>
         <ol className="mt-3 list-decimal space-y-3 pl-5">
           <li>Open a terminal in your clone of {repository.full_name}. On Windows, use PowerShell. No clone yet? Run this, then open the new folder:<CopyLine label="the clone command" text={data.clone_command ?? ""} /></li>
           <li>Run this command:<CopyLine label="the HDR command" text={data.command ?? ""} /><p className="mt-2 text-[13px] text-muted">If the terminal does not know <code>claude</code>, <a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer" className="text-accent hover:underline">install Claude Code for the terminal</a>, then run <code>claude</code> once to sign in. It needs a paid Claude plan or a Console account, and the desktop app alone is not enough.</p></li>
           <li>HDR shows a plan and stops. Nothing changes until you choose what to fix.</li>
-        </ol>
+        </ol></details>
       </div>
     </Card>
   );
 }
 
-const DECISION: Record<string, string> = { FIXABLE: "Can be fixed here", NEEDS_INFO: "Needs information", DUPLICATE: "Duplicate", ALREADY_IN_PR: "Already in a pull request", NEEDS_DECISION: "Needs your decision", NOT_IN_CODE: "Not in this code" };
-const STATUS: Record<string, [string, Tone]> = { SENT: ["Waiting for HDR", "neutral"], PLANNED: ["Not started", "neutral"], IN_PROGRESS: ["Not finished", "info"], FIXED: ["Fixed locally, with a test", "good"], DOCS_FIXED: ["Docs changed locally", "good"], NOT_REPRODUCED: ["Could not be reproduced", "high"], STOPPED: ["Stopped without a fix", "high"], NOT_PROVEN: ["Claimed, but not proven", "critical"] };
+const DECISION: Record<string, string> = { FIXABLE: "Can be fixed here", NEEDS_INFO: "Needs information", DUPLICATE: "Duplicate", ALREADY_IN_PR: "Already in a pull request", NEEDS_DECISION: "Needs your decision", NOT_IN_CODE: "Not in this code", NOT_READ: "Not read yet" };
+const STATUS: Record<string, [string, Tone]> = { SENT: ["Waiting for HDR", "neutral"], PLANNED: ["Not started", "neutral"], IN_PROGRESS: ["Not finished", "info"], FIXED: ["Fixed locally, with a test", "good"], DOCS_FIXED: ["Docs changed locally", "good"], NOT_REPRODUCED: ["Could not be reproduced", "high"], STOPPED: ["Stopped without a fix", "high"], UNDONE: ["Undone, the change is kept", "neutral"], NOT_PROVEN: ["Claimed, but not proven", "critical"] };
 
-function Findings({ data }: { data: Hdr }) {
+function Findings({ data, repository }: { data: Hdr; repository: Repo }) {
   const result = data.result;
   return (
     <Card title={count(data.findings.length, "finding")} action={<span className="text-[13px] text-muted">{result ? `HDR wrote this ${ago(result.updated_at)}` : `Sent ${ago(data.handoff?.created_at)}`}</span>}>
-      {!result && !data.problem && <p className="px-4 pb-3 text-muted sm:px-5">HDR has not reported back yet. After it shows its plan, press Update status.</p>}
+      {!result && !data.problem && <p className="px-4 pb-3 text-muted sm:px-5">HDR has not made a plan for these yet.</p>}
       {result && result.warnings.length > 0 && <ul className="mx-4 mb-3 space-y-1 rounded-lg bg-high-soft px-3 py-2 text-high sm:mx-5">{result.warnings.map((text) => <li key={text}>{text}</li>)}</ul>}
-      {data.report_path && <p className="break-all px-4 pb-3 text-muted sm:px-5">Full report, with draft pull request texts: <code>{data.report_path}</code></p>}
+      {data.report_path && <div className="space-y-2 px-4 pb-3 sm:px-5"><Button small icon={Download} onClick={() => void downloadFrom(`/api/repositories/${repository.id}/hdr/report.md`, "hdr-report.md")}>Download the fix report</Button><p className="break-all text-[13px] text-muted">With draft pull request texts. The file is <code>{data.report_path}</code></p></div>}
       <ul className="divide-y border-t">{data.findings.map((item) => <Finding key={item.id} item={item} />)}</ul>
     </Card>
   );

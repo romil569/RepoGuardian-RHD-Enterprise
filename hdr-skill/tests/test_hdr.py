@@ -144,7 +144,7 @@ def test_check_warns_when_the_code_changed(box: Box) -> None:
     box.commit()
     box.say(f'/hdr:fix {box.folder / "handoff.json"}')
     out = box.run("check")
-    assert "THE CODE CHANGED AFTER THE REPORT" in out and "src/new.py" in out
+    assert "The code changed after the report" in out and "src/new.py" in out
 
 
 def test_check_needs_the_guard(box: Box) -> None:
@@ -326,6 +326,7 @@ def test_three_failed_attempts_end_it(box: Box) -> None:
     box.file("src/calc.py", "def half(value):\n    return value / 2\n")
     assert "Three attempts" in box.run("finish", "ISSUE-1", "--message", "x", ok=False)
     box.run("stop", "ISSUE-1", "--reason", "Three attempts failed")
+    assert box.git("branch", "--list", "hdr/*").strip() == ""  # no empty branch stays behind
     assert box.result()["status"] == "STOPPED" and box.result()["commit"] is None
 
 

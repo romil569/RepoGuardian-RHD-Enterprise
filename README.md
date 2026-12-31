@@ -4,7 +4,7 @@
 
 RepoGuardian helps you look after a GitHub repository. It reads the issues, pull requests, releases and source code, tells you what needs attention first, and answers questions with links to its sources. RHD, the Repository Health Director, is the part that does the analysis.
 
-It only reads from GitHub, unless you turn writes on and approve a change yourself.
+It only reads from GitHub, unless you turn writes on and approve a change yourself. It is free and runs on your own computer.
 
 ## What it does
 
@@ -18,18 +18,22 @@ It only reads from GitHub, unless you turn writes on and approve a change yourse
 | Find technical debt | Code, Maintenance |
 | Catch up on the week | Weekly brief |
 | Decide on suggested comments and labels | Approvals |
-| Fix chosen findings in your own clone, with Claude Code | Fixes |
+| Fix chosen findings in a copy on your computer, with a free local AI model | Fixes, Connect HDR |
 | See what was done and decided | Audit log |
 
 Every answer keeps verified facts, interpretations, hypotheses and unknowns apart, and shows a confidence level with its reason.
 
 ## Start on Windows
 
+You need [Python 3.12](https://www.python.org/downloads/) or newer and [Node.js 22](https://nodejs.org/) or newer. Download this project, open PowerShell in its folder and run:
+
 ```powershell
 .\scripts\start-dev.ps1 -Setup
 ```
 
-Then open <http://127.0.0.1:3000> and enter a repository. The [setup guide](docs/LOCAL_SETUP_GUIDE.md) covers requirements, GitHub sign-in, optional features and problems.
+If Windows blocks scripts, use `.\scripts\start-dev.cmd -Setup`. The first run installs what the app needs, then <http://127.0.0.1:3000> opens. Enter a public repository, such as `romil569/RepoGuardian-Demo`. To stop, run `.\scripts\stop-dev.ps1`. Next time, `.\scripts\start-dev.ps1` is enough.
+
+The [setup guide](docs/LOCAL_SETUP_GUIDE.md) covers requirements, GitHub sign-in, optional features and problems.
 
 On Linux or macOS:
 
@@ -39,6 +43,16 @@ cd backend && python -m venv .venv && .venv/bin/pip install -r requirements.txt 
 # in a second terminal
 cd frontend && npm ci && npm run dev
 ```
+
+## Fix findings with HDR (optional)
+
+HDR fixes findings that you choose. It uses [Ollama](https://ollama.com/download) and a free model on your computer.
+
+1. Install and start Ollama. The Fixes page suggests a model for your computer and shows the command to download it.
+2. Open **Fixes** and press **Connect HDR**. When the connection is real, the Command Deck opens.
+3. Read the plan, tick what HDR may fix, and approve. HDR writes a test that fails, makes the smallest fix, runs all tests, and asks you before each local commit.
+
+HDR never pushes. The default is **Report only**. More in [hdr.md](docs/hdr.md).
 
 ## How it works
 

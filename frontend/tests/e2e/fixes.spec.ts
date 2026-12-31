@@ -21,8 +21,9 @@ test("send a finished report, copy the command, and read what HDR reports", asyn
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/fixes");
   await page.getByRole("button", { name: "Send to HDR" }).click();
-  const start = page.getByRole("region", { name: "Start HDR" });
-  await expect(start).toContainText("RepoGuardian cannot start HDR itself");
+  const start = page.getByRole("region", { name: "Use Claude Code instead" });
+  await expect(start).toContainText("RepoGuardian cannot start that itself");
+  await start.getByText("Show the steps").click();
   await start.getByRole("button", { name: "Copy the HDR command" }).click();
   await expect(start.getByRole("button", { name: "Copied" })).toBeVisible();
   const command = await page.evaluate(() => navigator.clipboard.readText());
@@ -35,7 +36,7 @@ test("send a finished report, copy the command, and read what HDR reports", asyn
   const commit = createHash("sha1").update("x").digest("hex");
   const row = { source: "RHD", reason: "<b>Cause</b> found", file: "a.py", line: 3 };
   const result = path.join(path.dirname(file as string), "hdr-result.json");
-  writeFileSync(result, JSON.stringify({ schema: "repoguardian-hdr-result/1", handoff_id: handoff.handoff_id, handoff_checksum: handoff.checksum, stage: "DONE", updated_at: new Date().toISOString(), warnings: ["THE CODE CHANGED AFTER THE REPORT."], findings: [
+  writeFileSync(result, JSON.stringify({ schema: "repoguardian-hdr-result/1", handoff_id: handoff.handoff_id, handoff_checksum: handoff.checksum, stage: "DONE", updated_at: new Date().toISOString(), warnings: ["The code changed after the report."], findings: [
     { ...row, id: first.id, category: "FIXABLE", status: "FIXED", commit, branch: "hdr/one", test: { before_exit: 1, after_exit: 0, suite_after_exit: 0, before_summary: "1 failed", after_summary: "1 passed" } },
     { ...row, id: second.id, category: "FIXABLE", status: "FIXED" },
     { ...row, id: third.id, category: "NOT_IN_CODE", status: "PLANNED" }
@@ -45,7 +46,7 @@ test("send a finished report, copy the command, and read what HDR reports", asyn
   await expect(page.getByText("Claimed, but not proven")).toHaveCount(1);
   await expect(page.getByText("Not in this code")).toHaveCount(1);
   await expect(page.getByText("<b>Cause</b> found").first()).toBeVisible();
-  await expect(page.getByText("THE CODE CHANGED AFTER THE REPORT.")).toBeVisible();
+  await expect(page.getByText("The code changed after the report.")).toBeVisible();
 
   writeFileSync(result, "{broken");
   await page.getByRole("button", { name: "Update status" }).click();

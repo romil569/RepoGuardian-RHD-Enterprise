@@ -293,8 +293,8 @@ def cmd_check(run: Run, args: argparse.Namespace) -> None:
         drift = True
         known = subprocess.run(["git", "cat-file", "-e", f"{commit}^{{commit}}"], cwd=run.clone, capture_output=True).returncode == 0
         files = run.git("diff", "--name-only", commit, head).splitlines() if known else []
-        detail = f"{len(files)} file(s) differ: {', '.join(files[:8])}" if known else "The report's commit is not in this clone, so the difference cannot be listed. `git fetch` may help."
-        warnings.append(f"THE CODE CHANGED AFTER THE REPORT. The report read {commit[:7]}, the clone is at {head[:7]}. {detail}")
+        detail = f"{len(files)} file(s) differ: {', '.join(files[:8])}" if known else "The report's commit is not in this clone, so the difference cannot be listed. Update the clone, or analyze the repository again."
+        warnings.append(f"The code changed after the report. The report read {commit[:7]}, the clone is at {head[:7]}. {detail}")
     if run.handoff.get("superseded"):
         warnings.append("A newer report exists.")
     if limits := (run.handoff.get("coverage") or {}).get("limits_reached"):
@@ -590,6 +590,8 @@ def cmd_stop(run: Run, args: argparse.Namespace) -> None:
         print(f"The unfinished changes were saved to {patch}.")
     work.update(status="NOT_REPRODUCED" if args.not_reproduced else "STOPPED", note=clean(args.reason, 1500))
     close(run)
+    if work.get("branch"):  # the empty branch goes too. git refuses this when the branch holds any commit
+        subprocess.run(["git", "update-ref", "-d", f"refs/heads/{work['branch']}", run.plan["commit"]], cwd=run.clone, capture_output=True)
     print(f"{entry['id']} was stopped. The clone is back on {run.state['branch']}.")
 
 

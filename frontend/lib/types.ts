@@ -225,6 +225,7 @@ export type HdrFinding = {
 };
 export type Hdr = {
   available: boolean;
+  analyzed: boolean;
   mode: "REPORT_ONLY" | "REPORT_AND_FIX";
   handoff: { id: string; created_at: string; commit: string | null; findings: number; older_than_report: boolean } | null;
   result: { stage: string; updated_at: string | null; changed_since_report: boolean; warnings: string[] } | null;
@@ -233,4 +234,24 @@ export type Hdr = {
   command: string | null;
   clone_command: string | null;
   report_path: string | null;
+};
+
+/** One HDR run with a local model, as the server reports it. */
+export type HdrPhase = "connecting" | "refused" | "sorting" | "choose" | "working" | "commit" | "stopped" | "gaveup" | "undone" | "plans" | "report";
+export type HdrItem = {
+  id: string; source: "RHD" | "HDR"; title: string; type: string | null; priority: string | null; category: string; reason: string | null; file: string | null; line: number | null; proof: string | null; change: string | null; certainty: string | null; pull_request: number | null; duplicate_of: string | null;
+  docs: boolean; url: string | null; status: string; cause: string | null; risk: string | null; test_file: string | null; test: string | null; failure: string | null; diff: string | null; whole: string | null;
+  tries: { diff: string | null; cause: string | null; result: string; output: string }[]; stopped_because: string | null; patch: string | null; message: string | null; print: string | null; files: string[]; branch: string | null; commit: string | null;
+  proven: { command: string; before_summary: string; after_summary: string; suite_before_summary: string; suite_after_exit: number; suite_after_summary: string } | null;
+};
+export type HdrLog = { id: number; actor: "RHD" | "HDR" | "YOU"; text: string; tone: "proven" | "failed" | null; up: boolean };
+export type HdrSession = {
+  id: string; repository: string; model: string; plan_only: boolean; clone: string; phase: HdrPhase; checks: { name: "ollama" | "clone" | "model"; state: "waiting" | "asking" | "ok" | "failed" | "skipped"; text?: string }[];
+  problem: { reason: string; next: string } | null; lost: { reason: string; next: string } | null; sorting: { id: string; title: string; done: number; total: number } | null; warnings: string[]; test_command: string | null; tests_before: string | null;
+  commits_per_day: number[]; findings: HdrItem[]; chosen: string[]; at: number; stage: number; attempt: number; max_attempts: number; failing: boolean; undone: string[]; log: HdrLog[]; seconds: number | null; limit_seconds: number; folder: string;
+};
+export type HdrModel = { name: string; size: number; license: string | null; note: string };
+export type HdrSetup = {
+  memory: number | null; graphics: { name: string; memory: number } | null; ollama: string | null; models: HdrModel[]; clones: string[]; choice: { clone?: string; model?: string; plan_only?: boolean };
+  suggestion: { model: string; plan_only: boolean; reason: string; size: number; license: string; command: string };
 };
