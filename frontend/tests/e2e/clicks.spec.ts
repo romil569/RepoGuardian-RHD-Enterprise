@@ -2,7 +2,7 @@ import { expect, test, type BrowserContext, type Locator, type Page } from "@pla
 
 /** Clicks every control on every page and reports the ones that do nothing or cause an error. */
 const PAGES = ["/", "/chat", "/chat?q=Investigate%20issue%20%239", "/issues", "/issues?issue=9", "/pull-requests", "/releases", "/architecture", "/brief", "/history", "/history?report=current", "/fixes", "/review-queue", "/audit-log", "/repositories", "/settings"];
-const CONTROLS = "button, a[href], select, summary, input, textarea, [role=button], [role=tab], [role=option], [tabindex='0']";
+const CONTROLS = "button, a[href], select, summary, input, textarea, [role=button], [role=tab], [role=option], [tabindex='0']:not([role=region])"; // a region is an area that the keyboard can scroll, not a control
 const IRREVERSIBLE = /^(Remove|Delete|Remove repository|Delete conversation|Copied)$/;
 
 type Control = { index: number; name: string; tag: string; idle: boolean; group: string };

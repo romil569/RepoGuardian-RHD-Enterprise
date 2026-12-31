@@ -1,7 +1,7 @@
 """Optional language-model providers behind one interface.
 
 RepoGuardian works without any of them. A provider counts as available only when it is
-configured, allowed by AI_PROVIDER_MODE and, for Ollama, answering right now.
+configured, allowed by AI_PROVIDER_MODE and, for Ollama, answering right now with the chosen model installed.
 """
 
 from __future__ import annotations
@@ -156,14 +156,15 @@ class OllamaProvider:
             return False
         try:
             with urlopen(f"{self.base_url.rstrip('/')}/api/tags", timeout=0.5) as response:
-                return 200 <= response.status < 300
-        except (OSError, URLError, ValueError):
+                installed = {str(row.get("name")) for row in json.loads(response.read()).get("models") or []}
+        except (OSError, URLError, ValueError, AttributeError):
             return False
+        return (self.model if ":" in self.model else f"{self.model}:latest") in installed
 
     def generate(self, request: ModelRequest) -> ModelResponse:
         start, task = perf_counter(), normalize_task(request.task)
         if not self.configured():
-            reason = "Ollama is for local use only" if settings.is_serverless else "Ollama is not running"
+            reason = "Ollama is for local use only" if settings.is_serverless else f"Ollama is not running, or the model {self.model} is not installed in it"
             return ModelResponse(self.name, self.model, task, "NOT_CONFIGURED", "", _elapsed(start), error=reason)
         payload: dict[str, object] = {"model": self.model, "prompt": request.prompt, "stream": False, "options": {"num_ctx": 4096, "num_predict": 600, "temperature": 0.1}}
         if request.require_json:

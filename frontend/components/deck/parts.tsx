@@ -52,7 +52,7 @@ export function Scroller({ className, label, follow, children }: { className?: s
   useEffect(() => { if (follow !== undefined && ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [follow]);
   return (
     <div className={cx("scroller", more && "has-more", className)}>
-      <div ref={ref} className="scroll" tabIndex={0} role="group" aria-label={label}><div>{children}</div></div>
+      <div ref={ref} className="scroll" tabIndex={0} role="region" aria-label={label}><div>{children}</div></div>
       {more && <button type="button" className="more" tabIndex={-1} aria-label={`${label}: show more`} onClick={() => ref.current?.scrollBy({ top: ref.current.clientHeight * 0.7, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })}><ChevronDown aria-hidden />More</button>}
     </div>
   );

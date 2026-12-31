@@ -75,7 +75,7 @@ def client_address(request: Request) -> str:
 
 
 def _authorized(request: Request) -> bool:
-    if not settings.api_access_token or request.method == "OPTIONS" or request.url.path.startswith(_open_paths):
+    if not settings.api_access_token or request.method == "OPTIONS" or request.scope["path"].startswith(_open_paths):
         return True
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     return scheme.lower() == "bearer" and hmac.compare_digest(token.strip().encode(), settings.api_access_token.encode())
@@ -125,14 +125,14 @@ def create_app() -> FastAPI:
     async def guard(request: Request, call_next):
         if _from_another_site(request, allowed_origins):
             return JSONResponse(status_code=403, content={"detail": "Requests from other websites are not accepted", "code": "FOREIGN_ORIGIN"})
-        path = request.url.path
+        path = request.scope["path"]
         limit = MAX_WEBHOOK_BYTES if path.startswith("/api/github/webhook") else MAX_REPORT_BYTES if path == "/api/reports/import" else MAX_BODY_BYTES
         if await _body_too_large(request, limit):
             return JSONResponse(status_code=413, content={"detail": "The request is too large"})
         if not _authorized(request):
             return JSONResponse(status_code=401, content={"detail": "This API needs an access token", "code": "ACCESS_TOKEN_REQUIRED"}, headers={"WWW-Authenticate": "Bearer"})
         if settings.public_analysis_mode:
-            expensive = request.method == "POST" and any(marker in request.url.path for marker in _expensive_paths)
+            expensive = request.method == "POST" and any(marker in request.scope["path"] for marker in _expensive_paths)
             limit = settings.rate_limit_expensive_max_requests if expensive else settings.rate_limit_max_requests
             scope = "expensive" if expensive else "general"
             if not await asyncio.to_thread(check_rate_limit, f"{client_address(request)}:{scope}", scope, limit):

@@ -71,18 +71,19 @@ function Write-PortInUse($Name, $Port) {
 
 function Start-RepoGuardian([switch]$Setup) {
   New-Item -ItemType Directory -Force $LogDir | Out-Null
-  if (!(Test-Path $VenvPython)) {
-    if (!$Setup) { throw "The backend is not installed yet. Run: .\scripts\start-dev.ps1 -Setup" }
-    Write-Host "Creating the Python environment"
-    & python -m venv (Join-Path $Backend ".venv")
-    & $VenvPython -m pip install --quiet -r (Join-Path $Backend "requirements.txt")
-    if ($LASTEXITCODE -ne 0) { throw "Installing the backend packages failed." }
-  }
-  if (!(Test-Path (Join-Path $Frontend "node_modules"))) {
-    if (!$Setup) { throw "The frontend is not installed yet. Run: .\scripts\start-dev.ps1 -Setup" }
-    Write-Host "Installing the frontend packages"
-    & npm.cmd ci --prefix $Frontend
-    if ($LASTEXITCODE -ne 0) { throw "Installing the frontend packages failed." }
+  # -Setup always completes the packages, so it also repairs an interrupted setup and updates an old one.
+  $running = @(8000, 3000 | ForEach-Object { Get-PortOwner $_ } | Where-Object { Test-FromThisFolder $_ }).Count
+  if ($Setup -and $running) { throw "RepoGuardian is running from this folder. Run .\scripts\stop-dev.ps1 first, then start the setup again." }
+  if ($Setup) {
+    Write-Host "Installing the backend packages. The first time, this can take a few minutes."
+    if (!(Test-Path $VenvPython)) { & python -m venv (Join-Path $Backend ".venv") }
+    & $VenvPython -m pip install --quiet --disable-pip-version-check -r (Join-Path $Backend "requirements.txt")
+    if ($LASTEXITCODE -ne 0) { throw "Installing the backend packages failed. Check your internet connection, then run the setup again." }
+    Write-Host "Installing the frontend packages. This can take a few minutes too."
+    & npm.cmd ci --no-audit --no-fund --prefix $Frontend
+    if ($LASTEXITCODE -ne 0) { throw "Installing the frontend packages failed. Check your internet connection, then run the setup again." }
+  } elseif (!(Test-Path (Join-Path $Backend ".venv\Scripts\uvicorn.exe")) -or !(Test-Path (Join-Path $Frontend "node_modules"))) {
+    throw "RepoGuardian is not installed completely. Run: .\scripts\start-dev.ps1 -Setup"
   }
   $envFile = Join-Path $Backend ".env"
   if ($Setup -and !(Test-Path $envFile)) {

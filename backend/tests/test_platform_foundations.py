@@ -91,7 +91,7 @@ def test_ollama_provider_generates_with_local_api(monkeypatch):
     def fake_urlopen(request, timeout):
         calls.append((request, timeout))
         if isinstance(request, str):
-            return FakeResponse()
+            return FakeResponse({"models": [{"name": "qwen3:1.7b"}]})
         return FakeResponse({"response": "RepoGuardian local model OK", "eval_count": 5})
 
     monkeypatch.setattr(model_gateway, "urlopen", fake_urlopen)
@@ -104,3 +104,4 @@ def test_ollama_provider_generates_with_local_api(monkeypatch):
     assert response.content == "RepoGuardian local model OK"
     assert response.tokens == 5
     assert len(calls) == 2
+    assert not OllamaProvider("ollama", "not-installed:1b", "http://127.0.0.1:11434").configured()
