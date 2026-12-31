@@ -84,7 +84,7 @@ class ScriptedModel:
         if schema is TEST:
             return {"thought": "", "test_code": TESTS[kind]}
         if schema is hdr_fast.RIGHT:
-            return {"rule": "", "right": "", "expects": "", "same": True}
+            return {"rule": "", "steps": "", "right": "", "expects": "", "same": True}
         if schema is hdr_fast.REVIEW:
             return {"asked": "", "why": "It fixes the reported bug.", "problem": "none"}
         if schema is JUDGE:

@@ -24,7 +24,7 @@ CODE = re.compile(r"\.(?:py|[cm]?[jt]sx?|go|rs|java|rb|md|rst)$")
 SORT = schema(example=text(300), cause=text(400), category={"type": "string", "enum": [name for name in CATEGORIES if name != "DUPLICATE"]}, file="string", line="integer", change=text(400))
 EDITS = FIX["properties"]["edits"]
 BOTH = schema(example=text(300), cause=text(400), test_code="string", edits=EDITS, commit_message=text(150), risk=text(300))
-RIGHT = schema(rule=text(300), right=text(400), expects=text(200), same="boolean")
+RIGHT = schema(rule=text(300, 10), steps=text(400, 10), right=text(120, 1), expects=text(120, 1), same="boolean")
 REVIEW = schema(asked=text(300), why=text(300), problem={"type": "string", "enum": ["none", "test", "fix"]})
 # How a test fails when the test itself is wrong. A report that names the same error is about the code.
 BROKEN_TEST = {
@@ -272,10 +272,14 @@ A new test for this bug:
 
 Is the result that the test expects the right one? Do not trust the test.
 rule: what the finding and the docstring say must happen, in one sentence.
-right: apply that rule step by step to the input of the test, and give the right result.
-expects: the result that the test asserts.
-same: true only when right and expects are the same result. If the test expects something that the finding complains about, or what the docstring rules out, it is false."""}], RIGHT)
-        return "" if seen["same"] is True else f"The test expects the wrong result: {str(seen['expects'])[:200]}. The rule is: {str(seen['rule'])[:300]} Right would be: {str(seen['right'])[:400]}"
+steps: apply that rule step by step to the input of the test.
+right: only the result of these steps, as a value.
+expects: only the value that the test asserts.
+same: true when right and expects are the same result. If the test expects what the finding complains about, or what the docstring rules out, it is false."""}], RIGHT)
+        right, expects = (re.sub(r"\W+", "", str(seen[key])).lower() for key in ("right", "expects"))
+        if seen["same"] is True or not right or not expects or right == expects:
+            return ""  # a "no" counts only with two results that differ
+        return f"The test expects the wrong result: {str(seen['expects'])[:120]}. The rule is: {str(seen['rule'])[:300]} Right would be: {str(seen['right'])[:120]}"
 
     def _look_again(self, item: dict[str, Any], failing: str) -> str:
         """A second look by the model at the finished change. It can only say no: a yes still needs every test to pass."""
@@ -293,7 +297,7 @@ And this new test, which failed before the change:
 {tests[:2500]}
 {failing[-600:]}
 
-Check the change strictly.
+Check the code as it is after the change: the lines with + are in, the lines with - are gone. That the old code had a bug is not a problem of the change.
 asked: the right result that the finding asks for, in its own words.
 problem is test when the test expects something that the finding does not say, for example a value that the finding never mentions and that does not follow from it.
 problem is fix when the change removes or loosens a check, is wrong for other inputs, only satisfies this one test, removes something that is still needed, or fixes another problem.

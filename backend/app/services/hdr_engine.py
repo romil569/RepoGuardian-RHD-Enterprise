@@ -48,6 +48,11 @@ class Model(Protocol):
     def ask(self, messages: list[dict[str, str]], schema: dict[str, Any], alive: Callable[[], None]) -> dict[str, Any]: ...
 
 
+def loops(text: str) -> bool:
+    """The model writes the same words again and again, and would go on until its limit."""
+    return len(text) > 600 and text[-1500:].count(text[-60:]) >= 5
+
+
 def parse(text: str) -> dict[str, Any]:
     """The JSON object in a reply, also when the model wrapped it in thoughts or a code fence."""
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
@@ -89,6 +94,8 @@ class OllamaModel:
                     parts.append((last.get("message") or {}).get("content") or "")
                     if len(parts) == 1:
                         self.stats["first_word_seconds"] += time.monotonic() - started
+                    if len(parts) % 40 == 0 and loops("".join(parts[-1500:])):
+                        raise ToolError(f"The answer repeated itself and was stopped at: {''.join(parts)[-60:]!r}. Answer more briefly.")
         except HTTPError as exc:
             raise EngineError(f"The model {self.model} is not installed in Ollama." if exc.code == 404 else f"Ollama answered with status {exc.code}.") from None
         except (OSError, URLError, ValueError) as exc:
@@ -101,7 +108,7 @@ class OllamaModel:
             self.stats[ours] += (last.get(theirs) or 0) / 1e9
         self.stats["seconds"] += time.monotonic() - started
         if last.get("done_reason") == "length":
-            raise ToolError("The answer was too long and was cut off. Answer more briefly.")
+            raise ToolError(f"The answer was too long and was cut off at: {''.join(parts)[-100:]!r}. Answer more briefly.")
         return parse("".join(parts))
 
     def _fit(self, messages: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -123,9 +130,9 @@ def schema(**fields: Any) -> dict[str, Any]:
     return {"type": "object", "properties": {key: {"type": kind} if isinstance(kind, str) else kind for key, kind in fields.items()}, "required": list(fields)}
 
 
-def text(most: int) -> dict[str, Any]:
+def text(most: int, least: int = 0) -> dict[str, Any]:
     """A short text. Without a limit, small models sometimes repeat themselves until the answer is cut off."""
-    return {"type": "string", "maxLength": most}
+    return {"type": "string", "maxLength": most} | ({"minLength": least} if least else {})
 
 
 LOOK = schema(thought="string", action={"type": "string", "enum": ["read", "search", "done"]}, value="string")

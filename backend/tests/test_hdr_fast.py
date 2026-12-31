@@ -16,9 +16,9 @@ from test_hdr_engine import GOOD_EDIT, GOOD_TEST, box, git, untouched  # noqa: F
 class Quick:
     """Answers from lists. The last answer repeats."""
 
-    def __init__(self, tests=(GOOD_TEST,), edits=(GOOD_EDIT,), reviews=("none",), right=True) -> None:
+    def __init__(self, tests=(GOOD_TEST,), edits=(GOOD_EDIT,), reviews=("none",), right=None) -> None:
         self.tests, self.edits, self.reviews, self.asked = list(tests), list(edits), list(reviews), []
-        self.right = right
+        self.right = right or {"right": "2", "expects": "2"}  # says no, but both results agree
 
     def take(self, rows):
         return rows.pop(0) if len(rows) > 1 else rows[0]
@@ -31,7 +31,7 @@ class Quick:
         if schema is hdr_fast.REVIEW:
             return {"asked": "", "why": "wrong for other inputs", "problem": self.take(self.reviews)}
         if schema is hdr_fast.RIGHT:
-            return {"rule": "Half of the value.", "right": "2", "expects": "2", "same": self.right}
+            return {"rule": "Half of the value.", "steps": "Four divided by two.", "same": False} | self.right
         assert schema in (FIX, hdr_fast.BOTH)
         answer = {"cause": "It divided by three.", "edits": [self.take(self.edits)], "commit_message": "Fix half", "risk": "None known."}
         return answer | ({"example": "", "test_code": self.take(self.tests)} if schema is hdr_fast.BOTH else {})
@@ -75,7 +75,7 @@ def test_one_question_for_the_plan_two_for_the_fix(box) -> None:  # noqa: F811
     Quick(edits=[{"path": "tests/test_calc.py", "old": "    assert half(0) == 0", "new": "    pass"}]),
     Quick(reviews=["fix"]),
     Quick(reviews=["test"]),
-    Quick(right=False),  # the test expects a wrong result
+    Quick(right={"right": "2", "expects": "3"}),  # the test expects a wrong result
     Quick(tests=[GOOD_TEST.replace("half(4)", "half([4])")]),  # crashes, although the finding reports a wrong result
 ])
 def test_two_failed_tries_end_without_a_change(box, model) -> None:  # noqa: F811
@@ -232,3 +232,9 @@ def test_the_same_edit_is_not_tried_twice(box) -> None:  # noqa: F811
     seen: list[str] = []
     engine.emit = lambda kind, data: seen.append(kind)
     assert fix(engine)["status"] == "STOPPED" and seen.count("changed") == 1
+
+
+def test_a_model_that_repeats_itself_is_stopped() -> None:
+    from app.services.hdr_engine import loops
+    assert loops('{"example": "' + "The result is wrong because the box is counted once. " * 20)
+    assert not loops("\n".join(f"    assert price({n}) == {n * 2}  # row {n}" for n in range(60)))
