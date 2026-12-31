@@ -253,6 +253,9 @@ def test_a_doubted_change_that_the_model_keeps_is_shown_with_the_doubt(box) -> N
     ("The functions `half` and other_name are not defined in this file.", "NEEDS_INFO"),  # half is right there
     ("double is not defined in this file, so the call fails.", "FIXABLE"),
     ("half() divides by three. A default value is not defined.", "FIXABLE"),
+    ("one, two, and half() were never defined.", "NEEDS_INFO"),
+    ("The check in " + "a" * 400 + " reads the wrong value.", "FIXABLE"),  # a pattern for the whole list never came back from this
+    ("a, and and and, " * 30 + "x are not defined.", "FIXABLE"),
 ])
 def test_a_cause_that_the_file_contradicts_is_not_offered_as_a_fix(box, cause, category) -> None:  # noqa: F811
     model = Quick()
