@@ -20,4 +20,5 @@ COPY --from=build /app/.next ./.next
 COPY --from=build /app/node_modules ./node_modules
 USER node
 EXPOSE 3000
-CMD ["npm", "run", "start"]
+# Inside a container, the published port decides who can reach it.
+CMD ["npm", "run", "start", "--", "--hostname", "0.0.0.0"]
