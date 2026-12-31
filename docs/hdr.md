@@ -34,6 +34,15 @@ On 31 December 2026, each model got the same 10 small bugs in a test repository 
 
 The first two rows ran on battery and the others on the charger, where the card is faster. Each row is one run, so a difference of one bug can be chance. "0 wrong" in 10 bugs does not mean that it cannot happen: in earlier practice rounds with other bugs, `qwen3.5:9b` twice made a wrong fix that passed. That is why you read every change before the commit.
 
+The engine was improved after that table. The two suggested pairs then ran again, on the same 10 bugs and on 10 new ones that were written after the engine was finished and run only once:
+
+| Model and mode | The 10 known bugs | 10 new bugs | Together | Wrong | Plan for 10 | Time per bug | Slowest |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `qwen3.5:4b`, Fast | 5 | 8 | 13 of 20 | 0 | 19 to 25 s | 24 to 25 s | 49 s |
+| `qwen3.5:9b`, Careful | 9 | 7 | 16 of 20 | 0 | 217 to 262 s | 56 to 82 s | 198 s |
+
+One round before that, Careful let one wrong fix through. The second look that it now takes, and the rule that a test must use the example from the report, were added because of it. A model that fails usually fails safely: it writes no usable test, or its fix does not pass, and nothing is committed.
+
 ## Fix something
 
 1. On **Fixes**, choose the model and the folder with your copy of the repository. No copy yet? **Get a copy for HDR** downloads one from GitHub. HDR installs nothing else, so install what the project's tests need yourself. HDR uses the project's own `.venv` if there is one.

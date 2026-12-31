@@ -18,8 +18,8 @@ from app.services.hdr_handoff import PROJECT, HandoffError, work_root
 OLLAMA = "http://127.0.0.1:11434"
 # Size on disk and license as shown on ollama.com. Measured on one laptop with 10 bugs, see docs/hdr.md.
 MODELS: dict[str, dict[str, Any]] = {
-    "qwen3.5:9b": {"size": 6_600_000_000, "license": "Apache License 2.0", "note": "Careful: fixed 7 of 10 test bugs in our own check."},
-    "qwen3.5:4b": {"size": 3_400_000_000, "license": "Apache License 2.0", "note": "Fast: fixed 6 of 10 test bugs in our own check."},
+    "qwen3.5:9b": {"size": 6_600_000_000, "license": "Apache License 2.0", "note": "Careful: fixed 16 of 20 test bugs in our own check."},
+    "qwen3.5:4b": {"size": 3_400_000_000, "license": "Apache License 2.0", "note": "Fast: fixed 13 of 20 test bugs in our own check."},
 }
 FIXES_WITH, PLANS_WITH, FAST = "qwen3.5:9b", "qwen3.5:4b", "qwen3.5:4b"
 GB = 1024**3
