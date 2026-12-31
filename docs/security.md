@@ -16,7 +16,8 @@ What protects an install, what does not, and where to find it in the code. Every
 | Tools and agents | Read-only towards GitHub. A caller cannot approve its own request | `platform/tool_registry.py` |
 | Text from repositories | Treated as data. Known secret patterns are masked before anything is stored: issues, comments, commits, the search index, conversations, model requests and the audit log. An issue that contains a real-looking key is flagged. Text that looks like instructions is flagged. The web app never renders it as HTML | `services/security_intelligence.py` |
 | Language model output | Used only to rephrase, and to pick one analysis from a fixed list when a question is unclear. Text is dropped when it cites an unknown source or contains a number that the evidence does not | `services/answers.py` |
-| Code | Read, never executed | `services/source_analysis.py` |
+| Code | The analysis reads it and never runs it | `services/source_analysis.py` |
+| HDR | The model reads, searches and edits inside one chosen folder. It has no shell, network or git. Tests run only after your yes, and each commit needs its own yes. Code from the model that starts programs, uses the network, deletes files or writes outside the project is refused, and so is a new file that would replace a Python module. This is a filter, not a sandbox | `services/hdr_tools.py`, `hdr-skill/scripts/` |
 | Audit log | Secrets are masked, and entries are chained by hash, so edits are found | `services/audit.py` |
 | Public mode | Private repositories, tool execution, folder scans, writes and deletion are refused. One filter on the database session hides private repositories that were stored earlier, or that turned private later. Visitors see only their own conversations | `db/visibility.py`, `api/deps.py` |
 
@@ -28,5 +29,5 @@ What protects an install, what does not, and where to find it in the code. Every
 - Masking and instruction detection use patterns. They miss what the patterns do not describe.
 - The approver is recorded as `local-maintainer`, because there are no accounts.
 - Stored data is not encrypted by the application. Use disk encryption.
-- Dependencies are watched by Dependabot. No full dependency audit was done in this work.
+- Dependencies are watched by Dependabot. On 31 December 2026, `npm audit` (web app and MCP server) and `pip-audit` (backend) reported no known problems. New ones can appear any day.
 - There was no outside review or penetration test.
