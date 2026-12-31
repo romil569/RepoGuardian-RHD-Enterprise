@@ -13,15 +13,22 @@ import importlib.util
 import re
 import subprocess
 import symtable
+import sys
 from pathlib import Path
 from types import ModuleType
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "hdr-skill" / "scripts"
 MAX_FILE_BYTES = 400_000
 CONFIG = re.compile(r"(?:^|/)(?:pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|package\.json|\.coveragerc|noxfile\.py)$|(?:^|/)\.github/|(?:^|/)\.gitlab-ci", re.I)
-RISKY_MODULES = {"subprocess", "socket", "ctypes", "urllib", "http", "requests", "httpx", "aiohttp", "ftplib", "smtplib", "telnetlib", "multiprocessing", "winreg", "webbrowser", "importlib", "pty", "shutil", "pickle", "marshal"}
+RISKY_MODULES = {"subprocess", "socket", "ctypes", "urllib", "http", "requests", "httpx", "aiohttp", "ftplib", "smtplib", "telnetlib", "multiprocessing", "winreg", "webbrowser", "importlib", "pty", "shutil", "pickle", "marshal", "runpy", "code", "codeop", "signal", "xmlrpc", "imaplib", "poplib", "nntplib", "socketserver", "cffi", "posix", "nt", "_winapi", "_posixsubprocess"}
 RISKY_CALLS = {"eval", "exec", "compile", "__import__", "system", "popen", "remove", "unlink", "rmdir", "removedirs", "rmtree", "startfile", "kill", "environ", "getenv", "breakpoint", "input", "globals", "__builtins__", "__subclasses__"}
-RISKY_PREFIX = ("exec", "spawn", "fork")
+RISKY_PREFIX = ("execl", "execv", "spawn", "fork", "posix_spawn")
+RISKY_OS = {"_exit", "abort", "killpg", "rename", "renames", "replace", "truncate", "chmod", "chown", "symlink", "link", "putenv", "unsetenv", "modules"}  # only on os and sys
+RISKY_ANYWHERE = {"system", "popen", "startfile", "_exit", "removedirs", "unlink", "rmdir", "rmtree", "create_subprocess_exec", "create_subprocess_shell", "subprocess_exec", "subprocess_shell", "urlopen", "urlretrieve", "load_module", "exec_module", "expanduser", "__subclasses__", "__globals__", "__builtins__"}
+SYSTEM_MODULES = {"os", "sys", "builtins"}
+OUTSIDE = re.compile(r"^(?:[/\\~]|[A-Za-z]:[/\\])|(?:^|[/\\])\.\.(?:[/\\]|$)")
+# A new file with such a name would be imported instead of the real module, pytest included.
+TAKEN = sys.stdlib_module_names | {"pytest", "_pytest", "pluggy", "iniconfig", "packaging", "sitecustomize", "usercustomize"}
 
 
 class ToolError(Exception):
@@ -51,19 +58,43 @@ def is_doc(name: str) -> bool:
 
 def risky(source: str) -> set[str]:
     """Names that reach other programs, the network or delete files. A filter, not a sandbox."""
-    found: set[str] = set()
-    for node in ast.walk(ast.parse(source)):
+    tree = ast.parse(source)
+    nodes = list(ast.walk(tree))
+    system = set(SYSTEM_MODULES)  # the names under which os, sys and builtins are known here
+    for node in nodes:
         if isinstance(node, ast.Import):
-            found |= {item.name.split(".")[0] for item in node.names} & RISKY_MODULES
+            system |= {item.asname for item in node.names if item.asname and item.name in SYSTEM_MODULES}
+
+    def is_system(value: ast.expr) -> bool:
+        return (isinstance(value, ast.Name) and value.id in system) or (isinstance(value, ast.Attribute) and value.attr in SYSTEM_MODULES)
+
+    for _ in range(3):  # x = os, y = x
+        system |= {target.id for node in nodes if isinstance(node, ast.Assign) and is_system(node.value) for target in node.targets if isinstance(target, ast.Name)}
+
+    found: set[str] = set()
+    writes, outside = False, False
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            found |= {item.name.split(".")[0] for item in node.names if item.name != "urllib.parse"} & RISKY_MODULES
         elif isinstance(node, ast.ImportFrom):
-            found |= {(node.module or "").split(".")[0]} & RISKY_MODULES
-            found |= {item.name for item in node.names if item.name in RISKY_CALLS or (node.module == "os" and item.name.startswith(RISKY_PREFIX))}
+            found |= ({(node.module or "").split(".")[0]} if node.module != "urllib.parse" else set()) & RISKY_MODULES
+            found |= {item.name for item in node.names if item.name in RISKY_CALLS | RISKY_ANYWHERE or (node.module in SYSTEM_MODULES and (item.name in RISKY_OS or item.name.startswith(RISKY_PREFIX)))}
         elif isinstance(node, ast.Name) and node.id in RISKY_CALLS:
             found.add(node.id)
         elif isinstance(node, ast.Attribute):
-            base = node.value.id if isinstance(node.value, ast.Name) else ""
-            if (base in {"os", "sys", "builtins"} and (node.attr in RISKY_CALLS or node.attr.startswith(RISKY_PREFIX))) or node.attr in {"unlink", "rmdir", "rmtree", "__subclasses__", "__globals__", "__builtins__"}:
+            if node.attr in RISKY_ANYWHERE or (is_system(node.value) and (node.attr in RISKY_CALLS | RISKY_OS or node.attr.startswith(RISKY_PREFIX))):
                 found.add(node.attr)
+            if node.attr == "home" and isinstance(node.value, ast.Name | ast.Attribute):
+                outside = outside or (node.value.id if isinstance(node.value, ast.Name) else node.value.attr) in {"Path", "PosixPath", "WindowsPath"}
+        elif isinstance(node, ast.Call):
+            called = node.func.id if isinstance(node.func, ast.Name) else node.func.attr if isinstance(node.func, ast.Attribute) else ""
+            if called in {"getattr", "setattr", "vars"} and node.args and is_system(node.args[0]):
+                found.add(called)  # reaches a function of os without naming it
+            texts = [item.value for item in [*node.args, *(word.value for word in node.keywords)] if isinstance(item, ast.Constant) and isinstance(item.value, str)]
+            writes = writes or called in {"write_text", "write_bytes", "touch", "mkdir", "makedirs", "symlink_to", "hardlink_to"} or (called == "open" and any(re.fullmatch(r"[rwaxbt+]*[wax+][rwaxbt+]*", text) for text in texts))
+            outside = outside or (called in {"open", "Path", "join", "joinpath", "makedirs", "mkdir"} and any(OUTSIDE.search(text) for text in texts))
+    if writes and outside:
+        found.add("files outside the project")
     return found
 
 
@@ -249,6 +280,8 @@ class Workspace:
         if not old.strip():
             if target.exists():
                 raise ToolError(f"{relative} exists. Give the exact text to replace in `old`.")
+            if not docs and (not relative.endswith(".py") or TAKEN & {relative.split("/")[0].removesuffix(".py"), Path(relative).stem}):
+                raise ToolError(f"{relative} may not be created. A new file needs the ending .py and a name that no Python module has.")
             return self.write(relative, new)
         text = self.text(relative).replace("\r\n", "\n")
         old, new = without_numbers(old.replace("\r\n", "\n")), without_numbers(new.replace("\r\n", "\n"))
