@@ -73,7 +73,7 @@ def test_one_question_for_the_plan_two_for_the_fix(box) -> None:  # noqa: F811
     Quick(edits=[{"path": "src/calc.py", "old": "    return value / 3", "new": "    return value"}]),  # does not fix it
     Quick(edits=[{"path": "src/calc.py", "old": "    return value / 3", "new": "    return 2"}]),  # breaks another test
     Quick(edits=[{"path": "tests/test_calc.py", "old": "    assert half(0) == 0", "new": "    pass"}]),
-    Quick(reviews=["fix"]),
+    Quick(reviews=["fix"], edits=[GOOD_EDIT, {**GOOD_EDIT, "new": "    return value * 0.5"}]),  # two different changes, both doubted
     Quick(reviews=["test"]),
     Quick(right={"right": "3", "expects": "2"}),  # the test expects a wrong result
     Quick(tests=[GOOD_TEST.replace("half(4)", "half([4])")]),  # crashes, although the finding reports a wrong result
@@ -238,3 +238,10 @@ def test_a_model_that_repeats_itself_is_stopped() -> None:
     from app.services.hdr_engine import loops
     assert loops('{"example": "' + "The result is wrong because the box is counted once. " * 20)
     assert not loops("\n".join(f"    assert price({n}) == {n * 2}  # row {n}" for n in range(60)))
+
+
+def test_a_doubted_change_that_the_model_keeps_is_shown_with_the_doubt(box) -> None:  # noqa: F811
+    engine = start(box, Quick(reviews=["fix"]))
+    result = fix(engine)
+    assert result["status"] == "WAITING"
+    assert result["risk"].startswith("Look closely: a second check by the model doubted this change. It said: wrong for other inputs")

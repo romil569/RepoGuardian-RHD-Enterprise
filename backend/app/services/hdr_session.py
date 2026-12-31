@@ -287,8 +287,8 @@ class Session:
             elif kind == "review":
                 self.say("HDR", "Reads its own change once more.")
             elif kind == "rejected":
-                item["tries"].append({"diff": data["diff"], "cause": HDR.clean(data["cause"], 1500), "result": "HDR's own check found a problem.", "output": HDR.clean(data["why"], 1000)})
-                self.say("HDR", "Its own check found a problem, so it took the change back.", "failed")
+                item["tries"].append({"diff": data["diff"], "cause": HDR.clean(data["cause"], 1500), "result": "HDR's second look doubted this change.", "output": HDR.clean(data["why"], 1000)})
+                self.say("HDR", "Its second look doubted the change, so it took it back and tries again.", "failed")
             elif kind == "failed":
                 self.failing = True
                 why = "Other tests fail now." if "other tests fail" in data["output"] else "The new test still fails."

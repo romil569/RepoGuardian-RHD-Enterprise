@@ -24,7 +24,7 @@ CODE = re.compile(r"\.(?:py|[cm]?[jt]sx?|go|rs|java|rb|md|rst)$")
 SORT = schema(example=text(300), cause=text(400), category={"type": "string", "enum": [name for name in CATEGORIES if name != "DUPLICATE"]}, file="string", line="integer", change=text(400))
 EDITS = FIX["properties"]["edits"]
 BOTH = schema(example=text(300), cause=text(400), test_code=text(3000), edits=EDITS, commit_message=text(150), risk=text(300))
-RIGHT = schema(rule=text(300, 10), steps=text(400, 10), right=text(120, 1), expects=text(120, 1), same="boolean")
+RIGHT = schema(rule=text(300, 10), steps=text(700, 10), right=text(120, 1), expects=text(120, 1), same="boolean")
 REVIEW = schema(asked=text(300), why=text(300), problem={"type": "string", "enum": ["none", "test", "fix"]})
 # How a test fails when the test itself is wrong. A report that names the same error is about the code.
 BROKEN_TEST = {
@@ -201,6 +201,7 @@ cause: one short sentence that explains exactly that wrong result. Read the docs
 {rules}"""
         history: list[dict[str, str]] = []
         failed, slips, last, tried = 0, 0, "", set()
+        doubts: dict[str, str] = {}  # changes that passed every test, but not the second look
         while failed < self.tries:
             self.emit("fixing", {"id": name, "attempt": failed + 1})
             fixed_test = f"This test fails now, and must pass:\n{self.space.text(next(iter(self.space.before)))}\n{failing[-1200:]}\n\nFix the cause.\n{rules}" if failing else ""
@@ -212,14 +213,19 @@ cause: one short sentence that explains exactly that wrong result. Read the docs
             if not problem:
                 try:
                     self._apply(answer, docs=False)
-                    if self.space.diff() in tried:
+                    change = self.space.diff()
+                    if change in tried and change not in doubts:
                         raise ToolError("This is the same change as before, and it did not work. The cause is somewhere else.")
-                    tried.add(self.space.diff())
+                    tried.add(change)
                     done, problem = self._prove(name, answer, failed + 1)
+                    if done and change in doubts:
+                        # The model stays with its change after hearing the doubt. The person decides, and sees the doubt.
+                        return self._waiting(name, {**answer, "risk": f"Look closely: a second check by the model doubted this change. It said: {doubts[change]} {answer['risk']}"}, done)
                     if done:
                         problem = self._look_again(item, failing or "")
                     if done and problem:
                         self.emit("rejected", {"id": name, "diff": self.space.diff(), "cause": str(answer["cause"])[:1500], "why": problem.partition(": ")[2]})
+                        doubts |= {change: problem.partition(": ")[2]} if problem.startswith("fix") else {}
                     if problem.startswith("test"):
                         self.space.undo()
                         self.space.undo(tests=True)
@@ -231,7 +237,7 @@ cause: one short sentence that explains exactly that wrong result. Read the docs
             self.space.undo()
             slips += not usable
             failed, last = failed + (usable or slips > SLIPS), problem
-            history = [{"role": "assistant", "content": json.dumps(answer)}, {"role": "user", "content": f"That did not work, and it was taken back:\n{problem[-1800:]}\n\n{'The test is fine. Give new edits against the original file.' if failing else 'Answer again with a corrected test and corrected edits.'}"}]
+            history = [{"role": "assistant", "content": json.dumps(answer)}, {"role": "user", "content": f"{'Every test passes, but a second check doubts this change. If the doubt is right, give a better change. If it is wrong, give the same change again.' if problem.startswith('fix: ') else 'That did not work, and it was taken back:'}\n{problem[-1800:]}\n\n{'The test is fine. Give new edits against the original file.' if failing else 'Answer again with a corrected test and corrected edits.'}"}]
         raise EngineError(f"Fast tried {self.tries} times without a proven fix. {last[-500:]}")
 
     def _shows_the_bug(self, item: dict[str, Any], entry: dict[str, Any], path: str, answer: dict[str, Any]) -> tuple[str | None, str]:
@@ -272,7 +278,7 @@ A new test for this bug:
 
 Is the result that the test expects the right one? Do not trust the test.
 rule: what the finding and the docstring say must happen, in one sentence.
-steps: apply that rule step by step to the input of the test.
+steps: apply that rule to the input of the test, in at most three short steps.
 right: only the result of these steps, as a value.
 expects: only the value that the test asserts.
 same: true when right and expects are the same result. If the test expects what the finding complains about, or what the docstring rules out, it is false."""}], RIGHT)
@@ -282,7 +288,7 @@ same: true when right and expects are the same result. If the test expects what 
         return f"The test expects the wrong result: {str(seen['expects'])[:120]}. The rule is: {str(seen['rule'])[:300]} Right would be: {str(seen['right'])[:120]}"
 
     def _look_again(self, item: dict[str, Any], failing: str) -> str:
-        """A second look by the model at the finished change. It can only say no: a yes still needs every test to pass."""
+        """A second look by the model at the finished change. It can only doubt: a yes still needs every test to pass."""
         self.emit("review", {"id": item["id"]})
         if module_of(item):
             return ""
