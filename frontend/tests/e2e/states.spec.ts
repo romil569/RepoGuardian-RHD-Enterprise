@@ -74,3 +74,16 @@ for (const theme of ["light", "dark"] as const) {
     expect(errors).toEqual([]);
   });
 }
+
+test("the first analysis shows its issues before the rest is finished", async ({ page }) => {
+  const errors = watch(page);
+  const stages = [["SYNC_ISSUES", "Reading issues", "DONE"], ["SYNC_PULL_REQUESTS", "Reading pull requests", "RUNNING"]].map(([name, label, status]) => ({ name, label, status, result: null }));
+  await page.route(`${API}/api/repositories`, async (route) => { const response = await route.fetch(), rows = await response.json(); await route.fulfill({ response, json: [{ ...rows[0], last_synced_at: null }] }); });
+  await page.route(`${API}/api/v5/notifications`, (route) => route.fulfill({ json: { items: [{ id: "x", kind: "running", title: "Analyzing", detail: "", href: "/?job=early", repository: "a/b", created_at: null }] }, headers: cors }));
+  await page.route(`${API}/api/v5/jobs/early`, (route) => route.fulfill({ json: { status: "RUNNING", stages, progress: 20, error: null }, headers: cors }));
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "First results" })).toBeVisible();
+  await expect(page.locator("main")).toContainText("Carrier status returns 500");
+  await expect(page.locator("main")).toContainText("You can keep using the app");
+  expect(errors).toEqual([]);
+});

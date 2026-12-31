@@ -111,13 +111,35 @@ test("leaving at the plan changes no file, and Stop ends the work", async ({ pag
   expect(git(clone, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
 });
 
-test("after three failed tries it says so and commits nothing", async ({ page }) => {
+test("Fast stops after two failed tries, and Careful starts only when it is asked for", async ({ page }) => {
   await post("/e2e/hdr", { mode: "fails" });
   const clone = await connect(page);
   await onlyFirst(page);
   await approve(page).click();
   await expect(title(page, "Not fixed")).toBeVisible({ timeout: 40_000 });
+  await expect(page.locator(".tries li")).toHaveCount(2);
+  expect(git(clone, "status", "--porcelain")).toBe("");
+  await page.waitForTimeout(1500);
+  await expect(title(page, "Not fixed")).toBeVisible(); // it does not go on by itself
+  await post("/e2e/hdr", { mode: "works" });
+  await page.getByRole("button", { name: "Try again with Careful" }).click();
+  await expect(title(page, "Tests pass")).toBeVisible({ timeout: 40_000 });
+  await expect(page.locator(".b-work")).toContainText("do not prove that a change is right");
+  await expect(approve(page)).toContainText("Approve commit");
+});
+
+test("Careful, chosen before connecting, stops after three failed tries and commits nothing", async ({ page }) => {
+  await post("/e2e/hdr", { mode: "fails" });
+  await page.goto("/fixes");
+  await page.getByRole("button", { name: "Careful", exact: true }).click();
+  const clone = await page.getByLabel("Copies found on this computer").inputValue();
+  await page.getByRole("button", { name: "Connect HDR" }).click();
+  await expect(title(page, "Choose what")).toBeVisible({ timeout: 25_000 });
+  await onlyFirst(page);
+  await approve(page).click();
+  await expect(title(page, "Not fixed")).toBeVisible({ timeout: 40_000 });
   await expect(page.locator(".tries li")).toHaveCount(3);
+  await expect(page.getByRole("button", { name: "Try again with Careful" })).toHaveCount(0);
   expect(git(clone, "status", "--porcelain")).toBe("");
 });
 

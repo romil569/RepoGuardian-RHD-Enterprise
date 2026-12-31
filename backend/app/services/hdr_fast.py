@@ -15,7 +15,7 @@ from pathlib import Path
 from posixpath import relpath
 from typing import Any
 
-from app.services.hdr_engine import CATEGORIES, FIX, SYSTEM, Engine, EngineError, Lost, Stopped, fence, module_of, one_line, schema
+from app.services.hdr_engine import CATEGORIES, FIX, SYSTEM, Engine, EngineError, Lost, Model, OllamaModel, Stopped, fence, module_of, one_line, schema
 from app.services.hdr_tools import ToolError, Workspace, is_doc, is_test
 
 PLAN_CODE, FIX_CODE = 6000, 9000  # characters of code in one question
@@ -110,6 +110,12 @@ def related(space: Workspace, text: str, places: list[tuple[str, int]], favourit
 
 class FastEngine(Engine):
     tries = 2
+    context, answer = 8192, 1500  # tokens. One size for every question, because Ollama loads the model again when it changes
+
+    def __init__(self, handoff: Path, clone: Path, model: Model, *args: Any, **options: Any) -> None:
+        if isinstance(model, OllamaModel):
+            model.num_ctx, model.num_predict = self.context, self.answer
+        super().__init__(handoff, clone, model, *args, **options)
 
     # plan
 
