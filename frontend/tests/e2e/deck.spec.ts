@@ -181,9 +181,9 @@ test("keyboard only, with reduced motion", async ({ page }) => {
   await expect(title(page, "Choose what")).toBeVisible({ timeout: 25_000 });
   expect(await page.evaluate(() => document.getAnimations().filter((item) => item.playState === "running" && (item.effect?.getComputedTiming().iterations ?? 1) === Infinity).length)).toBe(0);
   await expect(page.locator("#main")).toBeVisible();
-  for (let press = 0; press < 40; press += 1) { // the page behind the deck cannot be reached
+  for (let press = 0; press < 40; press += 1) { // the page behind the deck cannot be reached; nextjs-portal is the button of the development server
     await page.keyboard.press("Tab");
-    expect(await page.evaluate(() => document.activeElement === document.body || !!document.activeElement?.closest(".hdr-stage"))).toBe(true);
+    expect(await page.evaluate(() => document.activeElement === document.body || !!document.activeElement?.closest(".hdr-stage, nextjs-portal"))).toBe(true);
   }
   await page.locator(".consent input").focus();
   await page.keyboard.press("Space");

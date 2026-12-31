@@ -71,8 +71,15 @@ jobs:
         working-directory: frontend
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
+      # The production build, which is what people use. The development server adds its own button to every page.
+      - run: npm run build
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:8010
       - run: npm run e2e
         working-directory: frontend
+        env:
+          E2E_BUILT: "1"
 
   frontend:
     runs-on: ubuntu-latest
