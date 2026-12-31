@@ -315,6 +315,19 @@ def test_existing_tests_cannot_be_weakened(box: Box) -> None:
     assert "skipped" in box.run("reproduce", "ISSUE-1", *TARGET, ok=False)
 
 
+def test_the_projects_own_python_runs_the_tests(box: Box) -> None:
+    approve(box)
+    box.file(".git/info/exclude", ".venv/\n")
+    marker, own = box.folder / "used", box.clone / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if os.name == "nt":
+        pytest.skip("a script cannot stand in for python.exe")
+    own.parent.mkdir(parents=True)
+    own.write_text(f'#!/bin/sh\necho x >> "{marker}"\nexec "{sys.executable}" "$@"\n')
+    own.chmod(0o755)
+    box.run("start", "ISSUE-1")
+    assert marker.is_file()
+
+
 def test_three_failed_attempts_end_it(box: Box) -> None:
     approve(box)
     box.run("start", "ISSUE-1")

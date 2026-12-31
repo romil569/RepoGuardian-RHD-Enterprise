@@ -187,13 +187,24 @@ class Run:
             out.seek(0)
             return process.returncode, out.read().decode("utf-8", "replace")
 
+    def python(self, command: list[str]) -> str:
+        """The project's own environment comes first, then the computer's Python, then the one that runs HDR."""
+        homes = [self.clone / name / part for name in (".venv", "venv") for part in ("Scripts/python.exe", "bin/python")]
+        found = [str(path) for path in homes if path.is_file()] + [path for path in (shutil.which(command[0]), sys.executable) if path]
+        if command[1:3] != ["-m", "pytest"]:
+            return found[0]
+        for path in found:
+            if subprocess.run([path, "-c", "import pytest"], cwd=self.folder, capture_output=True, stdin=subprocess.DEVNULL).returncode == 0:
+                return path
+        raise Stop("pytest is not installed here, so the tests cannot run. In your copy of the repository, install what its tests need. HDR does not install anything.")
+
     def test(self, command: list[str]) -> dict:
         if not self.guard.get("tests"):
             raise Stop(f"Running this repository's code is not allowed yet. The person allows `{' '.join(self.plan.get('test_command') or [])}` by sending: HDR RUN TESTS")
         base = self.plan.get("test_command") or []
         if not base or command[: len(base)] != base:
             raise Stop(f"Only the test command in the approved plan may run, optionally with arguments added: {' '.join(base) or 'none was planned'}")
-        program = shutil.which(command[0]) or (sys.executable if command[0] in {"python", "python3", "py"} else None)
+        program = self.python(command) if command[0] in {"python", "python3", "py"} else shutil.which(command[0])
         if not program:
             raise Stop(f"{command[0]} is not installed here. HDR does not install anything.")
         env = {key: value for key, value in os.environ.items() if not SECRET_ENV.search(key)} | {"PYTHONDONTWRITEBYTECODE": "1", "CI": "1"}

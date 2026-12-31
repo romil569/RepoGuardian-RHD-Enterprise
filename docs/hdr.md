@@ -19,7 +19,7 @@ In our own check on one laptop with an RTX 5050 (8 GB), `qwen3.5:9b` fixed 6 of 
 
 ## Fix something
 
-1. On **Fixes**, choose the model and the folder with your copy of the repository. No copy yet? **Get a copy for HDR** downloads one from GitHub. HDR installs nothing else, so install what the project's tests need yourself.
+1. On **Fixes**, choose the model and the folder with your copy of the repository. No copy yet? **Get a copy for HDR** downloads one from GitHub. HDR installs nothing else, so install what the project's tests need yourself. HDR uses the project's own `.venv` if there is one.
 2. Press **Connect HDR**. RepoGuardian checks three things: Ollama is running, the folder is a clean copy of this repository, and the model answers. Only then does the Command Deck open. If a check fails, the normal page stays and says why.
 3. HDR reads the most important findings and sorts them: can be fixed, needs information, duplicate, already in a pull request, needs your decision, or not in this code. **Read more findings** continues with the rest.
 4. Tick what HDR may fix, allow it to run the project's tests, and press **Approve**.
