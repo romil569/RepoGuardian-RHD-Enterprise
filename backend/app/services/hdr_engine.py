@@ -346,7 +346,8 @@ cause: one or two sentences. file and line: where the cause is. proof: the wrong
 
     def _contradiction(self, row: dict[str, Any]) -> dict[str, Any]:
         """Small models call a name undefined although the file defines it. Such a cause is no base for a fix."""
-        said = re.search(r"((?:[`'\"]?\w+[`'\"]?(?:\(\))?(?:, and |, | and )?)+) (?:is|are|was|were) (?:not|never) defined", row["reason"]) if row.get("file") else None
+        one = r"[`'\"]?\w+[`'\"]?(?:\(\))?"  # a separator is needed between two names, or a long word would keep the search busy forever
+        said = re.search(rf"((?:{one}(?:, and |, | and ))*{one}) (?:is|are|was|were) (?:not|never) defined", row["reason"]) if row.get("file") else None
         text = self.space.text(row["file"]) if said else ""
         name = next((name for name in re.findall(r"\w{3,}", said[1] if said else "") if re.search(rf"^(?:async )?(?:def|class) {name}\b|^{name}\s*[:=]", text, re.M)), None)
         return {"category": "NEEDS_INFO", "reason": f"The model said that {name} is missing, but it is in {row['file']}. Its explanation is wrong, so read this finding yourself."} if name else {}
