@@ -75,7 +75,7 @@ class OllamaModel:
         self.stats: dict[str, float] = {"calls": 0, "prompt_tokens": 0, "tokens": 0, "seconds": 0.0, "largest_prompt": 0, "load_seconds": 0.0, "read_seconds": 0.0, "write_seconds": 0.0, "first_word_seconds": 0.0}
 
     def ask(self, messages: list[dict[str, str]], schema: dict[str, Any], alive: Callable[[], None]) -> dict[str, Any]:
-        payload = {"model": self.model, "messages": self._fit(messages), "stream": True, "think": self.think, "format": schema, "keep_alive": KEEP_LOADED, "options": {"num_ctx": self.num_ctx, "num_predict": self.num_predict, "temperature": 0.1}}
+        payload = {"model": self.model, "messages": self._fit(messages), "stream": True, "think": self.think, "format": schema, "keep_alive": KEEP_LOADED, "options": {"num_ctx": self.num_ctx, "num_predict": self.num_predict, "temperature": 0.1, "presence_penalty": 0, "repeat_penalty": 1.0}}  # exact copies of code need repeated words
         request = Request(f"{self.base_url}/api/chat", data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
         started, parts, last = time.monotonic(), [], {}
         try:
