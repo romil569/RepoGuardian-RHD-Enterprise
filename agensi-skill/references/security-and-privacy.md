@@ -8,7 +8,7 @@
 
 ## Credentials
 
-- If the GitHub CLI is installed and signed in, `collect.py` calls `gh api`, and `gh` uses its own stored sign-in. The script never reads, prints or saves the credential, and it does not read environment variables.
+- If the GitHub CLI is installed and signed in, `collect.py` calls `gh api`, and `gh` uses its own stored sign-in. The script never reads, prints or saves the credential, and it does not look for tokens in environment variables. Python may use your system proxy settings, and gh uses its own settings.
 - Otherwise it reads public repositories without signing in. `--auth none` forces this.
 - Your GitHub permissions apply. The skill can see what your sign-in can see, and nothing more. Read access is enough.
 

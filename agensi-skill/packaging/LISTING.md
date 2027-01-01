@@ -8,7 +8,7 @@ RepoGuardian: GitHub Repository Health Investigation
 
 ## Summary (300 characters at most)
 
-Investigate any GitHub repository and get a health report where every claim links to its evidence: priority issues, duplicate and incomplete reports, PR risks, release and security signals, and what to do next. Read-only. Works on public repos without an API key.
+Investigate any GitHub repository and get a health report with evidence links you can check: priority issues, duplicate and incomplete reports, PR risks, release and security signals, and what to do next. Read-only. Works on public repos without an API key.
 
 ## What it does
 
@@ -17,7 +17,7 @@ Investigate any GitHub repository and get a health report where every claim link
 - Rates open pull requests by what they change and suggests existing tests to run
 - Links issues to releases as possible regressions, without claiming a cause
 - Writes a structured report that states what is unknown
-- Checks that every issue, PR, release and file it cites was really collected
+- Checks that every issue, PR, release and file it links to was really collected
 
 ## Who it's for
 
@@ -37,7 +37,7 @@ Ask an AI agent whether a repository is healthy and you often get a confident an
 1. A script collects issues, pull requests, releases, commits and the file list through GitHub's API. It only reads.
 2. A second script applies fixed, documented rules for priority, missing details, release signals, PR risk and health indicators.
 3. Your agent reads the evidence behind each result, corrects the rules where the text disagrees, and writes the summary.
-4. A validator checks every citation against the collected evidence and rejects the report if one was invented.
+4. A validator checks issue numbers and GitHub links against the collected evidence. It rejects the report if one was not collected, and warns when it cannot verify a link.
 
 **Why not just prompt it?**
 
@@ -49,7 +49,7 @@ It is not a vulnerability scanner or a line-by-line code review, and it does not
 
 ## Technical details
 
-Four Python scripts using only the standard library. One contacts api.github.com with GET requests. The other three have no network access. Files are written to a folder named repoguardian-report in your project, and Git ignores that folder. The scripts do not read environment variables. For private repositories, they use the GitHub CLI's own sign-in and never see the credential.
+Four Python scripts using only the standard library. One contacts api.github.com with GET requests. The other three have no network access. Files are written to a folder named repoguardian-report in your project, and Git ignores that folder. The scripts do not look for tokens in environment variables. Python may use your system proxy settings, and the GitHub CLI uses its own settings. For private repositories, they use the GitHub CLI's own sign-in and never see the credential.
 
 ## See it in action
 
