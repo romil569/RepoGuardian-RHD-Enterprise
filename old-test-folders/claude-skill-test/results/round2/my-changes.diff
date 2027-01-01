@@ -1,0 +1,124 @@
+--- a/scripts/analyze.py
++++ b/scripts/analyze.py
+@@ -26,2 +26,3 @@
+-DUPLICATE_MIN = 0.30
+-DUPLICATE_STRONG = 0.60
++DUPLICATE_MIN = 0.28
++DUPLICATE_STRONG = 0.50
++MAX_PAIRS = 10
+@@ -59,2 +60,3 @@
+-    r"\bregression\b(?! (?:tests?|testing|coverage|suite))|\b(?:stopped|no longer|used to|previously) work\w*"
+-    r"|\b(?:since|after) (?:\w+ ){0,4}?(?:(?:upgrad|updat)\w+|(?:latest|newest|recent|new) (?:update|release|version)|v?\d+\.\d+)"
++    r"\bregression\b(?! (?:tests?|testing|coverage|suite))|\b(?:(?:stopped|no longer|used to) work\w*|previously worked)"
++    r"|\b(?:since|after) (?:\w+ ){0,4}?(?:(?:upgrad|updat)\w+(?! (?:to|of|in) (?:the|an?|our|my)\b)|(?:latest|newest|recent|new) (?:update|release|version)|v?\d+\.\d+)"
++    r"|(?<![\w.])v?\d+\.\d+(?:\.\d+)? (?:\w+ ){0,3}?(?:breaks|broke|introduced|regress\w*)\b"
+@@ -67,0 +70,3 @@
++REGRESSION_TEST = re.compile(r"\b(?:catch|cover|detect|prevent|avoid|against|guard|test)\w*\b[^.\n]{0,30}$", re.I)
++ENVIRONMENT = re.compile(r"<details>.*?(?:</details>|\Z)|^#+ [^\n]*(?:version|environment|system info)[^\n]*\n.*?(?=^#+ |\Z)", re.I | re.M | re.S)
++SETTING = re.compile(r"^\s*[\"\w.()/ -]{1,30}\s*[:=]\s*\S*\s*$", re.M)
+@@ -157,2 +162,4 @@
+-    # "since Python 3.12" describes the platform, not this project.
+-    wording = [m for m in CHANGE_TEXT.finditer(text) if not re.search(r"\d", m.group()) or not PLATFORM.search(re.split(r"v?\d", m.group())[0])]
++    lead = lambda m: text[max(0, m.start() - 40):m.start()]
++    # "since Python 3.12" describes the platform, and "tests catch the regression" describes tests.
++    wording = [m for m in CHANGE_TEXT.finditer(text) if not (re.search(r"\d", m.group()) and PLATFORM.search(lead(m) + re.split(r"v?\d", m.group())[0]))
++               and not (m.group().lower() == "regression" and REGRESSION_TEST.search(lead(m)))]
+@@ -169,0 +177 @@
++    named |= {v.group(1).lower() for m in wording for v in VERSION.finditer(text, m.start(), m.end() + 20) if v.start() < m.end()}
+@@ -179,5 +187,3 @@
+-def duplicates(issues):
+-    pool = [i for i in issues if not i["bot"]]
+-    docs = {i["number"]: Counter(tokens(i["title"]) * 3 + tokens(prose(i["body"])[:1500])) for i in pool}
+-    errors = {i["number"]: set(EXCEPTION.findall(text_of(i))) for i in pool}
+-    source = {i["number"]: (i["author"], when(i["created_at"])) for i in pool}
++def vectorize(texts):
++    """TF-IDF vectors of unit length. Long or number-heavy words are hashes and build names, so they are dropped."""
++    docs = {n: Counter(w for w in tokens(text) if len(w) <= 30 and not re.search(r"\d.*\d.*\d", w)) for n, text in texts.items()}
+@@ -189,0 +196,15 @@
++    return vectors
++
++
++def topic(body):
++    """What a report says, without code, environment dumps and settings. Inline names stay."""
++    body = re.sub(r"(```|~~~).*?(?:\1|\Z)", "\n", visible(ENVIRONMENT.sub("", body)), flags=re.S)
++    body = SETTING.sub("", re.sub(r"^(?: {4}|\t|>).*$|^\s*(?:File \".*|Traceback .*)$", "", body, flags=re.M))
++    return re.sub(r"https?://\S+|(?:[\w.-]*/){2,}[\w.-]+", " ", body)[:1500]
++
++
++def duplicates(issues):
++    """Pairs whose titles agree and whose bodies agree. One of the two alone mostly finds reports about the same area."""
++    pool = [i for i in issues if not i["bot"]]
++    errors = {i["number"]: set(EXCEPTION.findall(text_of(i))) for i in pool}
++    source = {i["number"]: (i["author"], when(i["created_at"])) for i in pool}
+@@ -191 +212,2 @@
+-    titles = {i["number"]: set(tokens(i["title"])) for i in pool}
++    titles, bodies = vectorize({i["number"]: i["title"] for i in pool}), vectorize({i["number"]: topic(i["body"]) for i in pool})
++    numbered = {i["number"]: re.findall(r"\d+(?:\.\w+)+", i["title"]) for i in pool}
+@@ -193 +215 @@
+-    pairs, numbers = [], sorted(vectors)
++    pairs, numbers = [], sorted(titles)
+@@ -198,7 +220,5 @@
+-            a, b = vectors[left], vectors[right]
+-            shared = a.keys() & b.keys()
+-            if len(shared) < 3:
+-                continue
+-            both = titles[left] & titles[right]
+-            overlap = len(both) / max(1, len(titles[left] | titles[right])) if len(both) > 1 else 0
+-            score = max(sum(a[w] * b[w] for w in shared), overlap * 0.9)
++            a, b, c, d = titles[left], titles[right], bodies[left], bodies[right]
++            shared = {w: a.get(w, 0) * b.get(w, 0) + c.get(w, 0) * d.get(w, 0) for w in (a.keys() & b.keys()) | (c.keys() & d.keys())}
++            if len(shared) < 3 or (a.keys() == b.keys() and numbered[left] != numbered[right]):
++                continue  # titles that differ only in a version number describe two releases
++            score = math.sqrt(sum(a[w] * b[w] for w in a.keys() & b.keys()) * sum(c[w] * d[w] for w in c.keys() & d.keys()))
+@@ -211,2 +231,2 @@
+-                              "shared_terms": sorted(shared, key=lambda w: -a[w] * b[w])[:6]})
+-    return sorted(pairs, key=lambda p: -p["similarity"])[:20]
++                              "shared_terms": sorted(shared, key=lambda w: (-shared[w], w))[:6]})
++    return sorted(pairs, key=lambda p: -p["similarity"])[:MAX_PAIRS]
+--- a/scripts/collect.py
++++ b/scripts/collect.py
+@@ -56,0 +57,2 @@
++    ("url_credentials", re.compile(  # the same, with variables or calls between the strings
++        r"""(?<=://)[^\s"'@/]*["']\s*\+[^\n@]{0,300}["'][^"'@\n]{3,}(?=@)""")),
+--- a/packaging/tests/test_skill.py
++++ b/packaging/tests/test_skill.py
+@@ -154,6 +154,13 @@
+             self.assertNotIn(leaked, dump)
+         self.assertEqual({r["type"] for r in e["redactions"]}, {"github_token", "assigned_secret", "url_credentials"})
+ 
++    def test_password_split_over_joined_strings_is_redacted(self):
++        red = collect.Redactor()
++        for text in ('proxy = "http://name-" + str(randrange(999)) + ":Zx81kkPq22@host:80"', 'url = "http://name" ":Zx81kkPq22@host"'):
++            self.assertNotIn("Zx81kkPq22", red.clean(text, "t"))
++        plain = 'url = "http://" + user + ":" + word + "@host"'
++        self.assertEqual(red.clean(plain, "t"), plain)
++
+     def test_ordinary_text_is_not_redacted(self):
+         red = collect.Redactor()
+         for text in ("token: authentication_required", "secret = os.environ['MY_SECRET']", "the password field is empty", "commit 9a887363c0b3d1f63e0f8ebb1d1aa0d958097dfb"):
+@@ -185,6 +192,12 @@
+         items = [issue(n, t, form.format(s)) for n, (t, s) in enumerate(texts, 1)]
+         self.assertEqual(analyze.duplicates(gather(FakeGitHub(issues=items))["issues"]), [])
+ 
++    def test_environment_dumps_and_version_titles_are_not_duplicates(self):
++        dump = "\n<details>\nINSTALLED VERSIONS\nnumpy : 1.2.3\nscipy : None\nmatplotlib : None\nsqlalchemy : None\n</details>"
++        items = [issue(1, "Legend overlaps the axis", "Drawing a chart hides the labels." + dump), issue(2, "Reading a sheet drops cells", "Empty cells vanish on import." + dump),
++                 issue(3, "Release checklist 3.0.x", "Tag, build and publish the release."), issue(4, "Release checklist 3.1.x", "Tag, build and publish the release.")]
++        self.assertEqual(analyze.duplicates(gather(FakeGitHub(issues=items))["issues"]), [])
++
+     def test_bot_items_are_ignored(self):
+         items = [issue(n, "Bump lodash version again", "Automated dependency update for lodash package", user="dependabot[bot]") for n in (1, 2)]
+         self.assertEqual(analyze.duplicates(gather(FakeGitHub(issues=items))["issues"]), [])
+@@ -218,6 +231,12 @@
+         self.assertEqual(signals[5]["versions_without_release"], ["7.7"])
+         self.assertEqual((rows[1]["tier"], rows[3]["tier"]), ("P2", "P3"))
+ 
++    def test_change_wording_needs_a_change_in_this_project(self):
++        texts = {1: "2.0.0 breaks passing a custom context", 2: "Two tests catch the regression.", 3: "A previously working function may fail.", 4: "After an upgrade to the application server it adds a field.",
++                 5: "I have confirmed this bug exists on the latest version."}
++        _, signals = self.rows(*(issue(n, "Problem", text, ["bug"], created=60) for n, text in texts.items()), releases=[release("v2.0.0", 300)])
++        self.assertEqual({n: s["releases"] for n, s in signals.items()}, {1: ["v2.0.0"]})
++
+     def test_platform_versions_are_not_releases(self):
+         _, signals = self.rows(issue(1, "Regression", "It stopped working in Python 3.12 and on Node 20.1", ["bug"]), releases=[release("v3.12", 300)])
+         self.assertEqual((signals[1]["strength"], signals[1]["versions_without_release"]), ("change wording only", []))

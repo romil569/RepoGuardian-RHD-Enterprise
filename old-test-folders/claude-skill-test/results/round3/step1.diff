@@ -1,0 +1,183 @@
+--- a/analyze.py
++++ b/analyze.py
+@@ -26,2 +26 @@
+-DUPLICATE_MIN = 0.28
+-DUPLICATE_STRONG = 0.50
++SIMILAR_MIN = 0.28
+@@ -64,2 +63,2 @@
+-    r"|\b(?:broke\w*|introduced|changed|stopped|fail\w*|work(?:s|ed|ing)?(?: \w+)?) (?:\w+ ){0,2}?(?:in|by|with|on|before|until) (?:\w+ ){0,2}?v?\d+\.\d+"
+-    r"|\b(?:upgrad|updat|bump|mov|switch)\w* (?:\w+ ){0,3}?(?:from|to) v?\d+\.\d+|\b(?:downgrad\w+|revert\w*|roll\w* back) (?:\w+ ){0,2}?to\b", re.I)
++    r"|\b(?:broke|broken|breaks|introduced|changed|stopped|fail\w*|work(?:s|ed|ing)?(?: \w+)?) (?:\w+ ){0,2}?(?:in|by|with|on|before|until) (?:\w+ ){0,2}?v?\d+\.\d+"
++    r"|\b(?:upgrad|updat|bump|mov|switch)\w* (?:\w+ ){0,3}?(?:from|to) v?\d+\.\d+|\b(?:downgrad\w+|revert\w*|roll\w* back) (?:\w+ ){0,2}?to (?:the |an? )?(?:previous|older?|last|earlier|v?\d+\.\d+)", re.I)
+@@ -67,0 +67,2 @@
++RUNTIME_AFTER = re.compile(r"(?<!\w)(?<!\.)(\d+\.\d+(?:\.\d+)?) (python|node|java|ruby|php|go|rust)\b", re.I)  # "since 3.11 Python"
++REGRESSION_LABEL = re.compile(r"(?<!not a )(?<!no )\bregression\b(?! tests?\b)", re.I)
+@@ -86,0 +88 @@
++DOCS = re.compile(r"^(?:docs?|documentation)/", re.I)
+@@ -95,0 +98,5 @@
++def is_source(path):
++    """Code whose behaviour a test could cover. Documentation settings such as docs/conf.py are not."""
++    return bool(SOURCE.search(path)) and not TEST.search(path) and not DOCS.search(path)
++
++
+@@ -160,8 +167 @@
+-    """Correlation only: change wording plus a release named in the text or published shortly before."""
+-    text = f"{issue['title']}\n{prose(issue['body'])}"
+-    lead = lambda m: text[max(0, m.start() - 40):m.start()]
+-    # "since Python 3.12" describes the platform, and "tests catch the regression" describes tests.
+-    wording = [m for m in CHANGE_TEXT.finditer(text) if not (re.search(r"\d", m.group()) and PLATFORM.search(lead(m) + re.split(r"v?\d", m.group())[0]))
+-               and not (m.group().lower() == "regression" and REGRESSION_TEST.search(lead(m)))]
+-    if not wording:
+-        return None
++    """Correlation only: change wording or a regression label, plus a release named in the text or published shortly before."""
+@@ -174,0 +175,8 @@
++    text = RUNTIME_AFTER.sub(lambda m: m.group() if m.group(1) in known else m.group(2), f"{issue['title']}\n{prose(issue['body'])}")
++    labelled = any(REGRESSION_LABEL.search(label) for label in issue["labels"])
++    lead = lambda m: text[max(0, m.start() - 40):m.start()]
++    # "since Python 3.12" describes the platform, and "tests catch the regression" describes tests.
++    wording = [m for m in CHANGE_TEXT.finditer(text) if not (re.search(r"\d", m.group()) and PLATFORM.search(lead(m) + re.split(r"v?\d", m.group())[0]))
++               and not (m.group().lower() == "regression" and REGRESSION_TEST.search(lead(m)))]
++    if not wording and not labelled:
++        return None
+@@ -181 +189 @@
+-    strength = "names a published release" if matched else "opened shortly after a release" if near else "change wording only"
++    strength = "names a published release" if matched else "labelled regression" if labelled else "opened shortly after a release" if near else "change wording only"
+@@ -206,2 +214,3 @@
+-def duplicates(issues):
+-    """Pairs whose titles agree and whose bodies agree. One of the two alone mostly finds reports about the same area."""
++def similar_wording(issues):
++    """Pairs to read side by side. This is a reading aid, not a finding: on repositories the rules were not
++    tuned for, 9 of 10 pairs were separate problems, so the report never lists them."""
+@@ -229,2 +238,2 @@
+-            if score >= DUPLICATE_MIN:
+-                pairs.append({"issues": [left, right], "similarity": round(score, 2), "strength": "strong" if score >= DUPLICATE_STRONG else "possible",
++            if score >= SIMILAR_MIN:
++                pairs.append({"issues": [left, right], "similarity": round(score, 2),
+@@ -260 +269 @@
+-    source = [p for p in files if SOURCE.search(p) and not TEST.search(p) and p not in text_only]
++    source = [p for p in files if is_source(p) and p not in text_only]
+@@ -395,5 +403,0 @@
+-    pairs = duplicates(e["issues"])
+-    linked = defaultdict(set)
+-    for pair in pairs:
+-        for number in pair["issues"]:
+-            linked[number] |= set(pair["issues"]) - {number}
+@@ -413 +417 @@
+-            p2.append(f"possible regression, {release['strength']} ({', '.join(release['releases'])})")
++            p2.append(f"possible regression, {release['strength']}" + (f" ({', '.join(release['releases'])})" if release["releases"] else ""))
+@@ -416,2 +419,0 @@
+-        if kind == "bug" and len(linked[issue["number"]]) >= 2:
+-            p2.append("similar to " + ", ".join(f"#{n}" for n in sorted(linked[issue["number"]])[:4]))
+@@ -420 +422 @@
+-                     "similar": sorted(linked[issue["number"]]), "comments": issue["comments"], "age_days": (now - when(issue["created_at"])).days})
++                     "comments": issue["comments"], "age_days": (now - when(issue["created_at"])).days})
+@@ -428 +430 @@
+-                if SOURCE.search(f["path"]) and not TEST.search(f["path"]):
++                if is_source(f["path"]):
+@@ -452 +454 @@
+-        "duplicate_pairs": pairs, "release_signals": releases, "unreleased": e["unreleased"], "latest_releases": [{k: r[k] for k in ("tag", "url", "published_at", "prerelease")} for r in e["releases"][:5]],
++        "similar_wording": similar_wording(e["issues"]), "release_signals": releases, "unreleased": e["unreleased"], "latest_releases": [{k: r[k] for k in ("tag", "url", "published_at", "prerelease")} for r in e["releases"][:5]],
+@@ -476 +478 @@
+-    print(f"Wrote {target}: {tiers['P1']} P1, {tiers['P2']} P2, {tiers['P3']} P3 issues; {len(findings['duplicate_pairs'])} similar pairs; "
++    print(f"Wrote {target}: {tiers['P1']} P1, {tiers['P2']} P2, {tiers['P3']} P3 issues; {len(findings['similar_wording'])} pairs with similar wording to read; "
+--- a/collect.py
++++ b/collect.py
+@@ -22,0 +23 @@
++from collections import Counter
+@@ -35 +36 @@
+-BODY_CHARS = 4000
++BODY_CHARS = 6000
+@@ -36,0 +38 @@
++COMMENT = re.compile(r"<!--.*?-->", re.S)
+@@ -58 +60 @@
+-        r"""(?<=://)[^\s"'@/]*["']\s*\+[^\n@]{0,300}["'][^"'@\n]{3,}(?=@)""")),
++        r"""(?<=://)[^\s"'@/]*["']\s*\+[^\n@]{0,300}["'][^"'@\n]{3,}(?=(?:["']\s*\+\s*f?["'])?@)""")),
+@@ -208 +210 @@
+-        return text[:limit] + "\n[truncated]" if limit and len(text) > limit else text
++        return shorten(text, limit) if limit else text
+@@ -216 +218,24 @@
+-def slim_issue(item: dict, red: Redactor) -> dict:
++def template_text(bodies) -> set:
++    """Comments and long lines that recur across issues, which come from the issue form and not from a reporter."""
++    seen = Counter()
++    for body in bodies:
++        seen.update({c.strip() for c in COMMENT.findall(body)} | {
++            line.strip() for line in COMMENT.sub("", body).splitlines()
++            if len(line.strip()) >= 25 and not re.search(r"\d|^\s*(?:#|```|~~~|Traceback|<!--)|-->", line)})
++    return {text for text, count in seen.items() if count >= max(5, len(bodies) / 10)}
++
++
++def without_template(body: str, template: set) -> str:
++    """Drop form text from a body that is too long to keep whole, so the cut removes less of the report."""
++    if len(body) <= BODY_CHARS:
++        return body
++    body = COMMENT.sub(lambda m: "" if m.group().strip() in template else m.group(), body)
++    kept = (line for line in body.splitlines() if line.strip() not in template and not re.match(r"\s*[-*] \[ \] ", line))
++    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept))
++
++
++def shorten(text: str, limit: int) -> str:
++    return text[:limit] + "\n[truncated]" if len(text) > limit else text
++
++
++def slim_issue(item: dict, red: Redactor, template: set = frozenset()) -> dict:
+@@ -217,0 +243 @@
++    body = shorten(without_template(red.clean(item.get("body"), where), template), BODY_CHARS)
+@@ -220 +246 @@
+-        "title": red.clean(item.get("title"), where), "body": red.clean(item.get("body"), where, BODY_CHARS),
++        "title": red.clean(item.get("title"), where), "body": body,
+@@ -309,0 +336,2 @@
++    template: set = set()
++
+@@ -318 +346,3 @@
+-        kept = [slim_issue(i, red) for i in items if "pull_request" not in i]
++        items = [i for i in items if "pull_request" not in i]
++        template.update(template_text([i.get("body") or "" for i in items]))
++        kept = [slim_issue(i, red, template) for i in items]
+@@ -327 +357 @@
+-        evidence["issues"] += [slim_issue(i, red) for i in items if "pull_request" not in i and i["number"] not in known]
++        evidence["issues"] += [slim_issue(i, red, template) for i in items if "pull_request" not in i and i["number"] not in known]
+@@ -435 +465 @@
+-                known_issues[number] = slim_issue(item, red)
++                known_issues[number] = slim_issue(item, red, template)
+--- a/report.py
++++ b/report.py
+@@ -94,2 +94,3 @@
+-        for signal in list(signals.values())[:1]:
+-            rec(f"Test {self.ref(signal['number'])} against {', '.join(self.tag(t) for t in signal['releases'])}", "Hypothesis", f"The report uses change wording and {signal['strength']}.",
++        for signal in [s for s in signals.values() if s["releases"]][:1]:
++            why = {"labelled regression": "A label calls it a regression, and it was opened shortly after this release", "names a published release": "It describes a change in behaviour and names this release"}
++            rec(f"Test {self.ref(signal['number'])} against {', '.join(self.tag(t) for t in signal['releases'])}", "Hypothesis", why.get(signal["strength"], "It describes a change in behaviour and was opened shortly after this release") + ".",
+@@ -97,4 +97,0 @@
+-        for pair in [p for p in f["duplicate_pairs"] if p["strength"] == "strong"][:1]:
+-            left, right = pair["issues"]
+-            rec(f"Compare {self.ref(left)} with {self.ref(right)} before working on either", "Hypothesis", f"Word similarity {pair['similarity']}; shared terms: {safe(', '.join(pair['shared_terms']))}.", f"{self.ref(left)}, {self.ref(right)}", "Medium",
+-                "Similar wording does not prove the same cause. Do not close either one on this signal alone.")
+@@ -141,5 +138 @@
+-        if f["duplicate_pairs"]:
+-            self.add("Pairs with similar wording, for a reader to confirm. Many will not be duplicates.", "")
+-            self.table(("Pair", "Similarity", "Strength", "Shared terms"), [(" and ".join(self.ref(n) for n in p["issues"]), p["similarity"], p["strength"], safe(", ".join(p["shared_terms"]))) for p in f["duplicate_pairs"][:10]])
+-            self.more(len(f["duplicate_pairs"]), 10, "pairs")
+-        elif len(f["issues"]) < 2:
++        if len(f["issues"]) < 2:
+@@ -148,3 +141 @@
+-            self.add("No pair passed the word-similarity threshold.", "")
+-        if len(f["issues"]) > 1:
+-            self.add("[AGENT: read the issue titles and bodies for reports that describe the same symptom in different words, which word matching misses. List those pairs with links and mark them as an interpretation, or say you found none.]", "")
++            self.add("[AGENT: duplicates are found by reading, not by a rule. Go through the issue titles, then compare the bodies of any that sound alike. findings.json lists pairs with similar wording under similar_wording, but most of those are separate problems. List each pair you believe in with links, mark it as an interpretation and say what the two share. Otherwise say you found none, and how many titles you read.]", "")
+@@ -181,0 +173 @@
++        titles = dict((i["number"], i["title"]) for i in f["issues"])
+@@ -188,3 +180,6 @@
+-        if f["release_signals"]:
+-            self.table(("Issue", "Signal", "Release", "Mentioned version with no matching release"), [(self.ref(r["number"]), r["strength"], ", ".join(self.tag(t) for t in r["releases"]) or "-", safe(", ".join(r["versions_without_release"])) or "-") for r in f["release_signals"][:10]])
+-            self.add("These are correlations in wording and timing. None of them shows that a release caused a problem.", "")
++        signals = [r for r in f["release_signals"] if r["strength"] != "change wording only"]
++        if signals:
++            signals.sort(key=lambda r: ("names a published release", "labelled regression", "opened shortly after a release").index(r["strength"]))
++            self.table(("Issue", "Signal", "Release"), [(f"{self.ref(r['number'])} {safe(titles[r['number']])}", r["strength"], ", ".join(self.tag(t) for t in r["releases"]) or "-") for r in signals[:15]])
++            self.more(len(signals), 15, "release signals")
++            self.add("These are correlations in labels, wording and timing. None of them shows that a release caused a problem.", "")
+@@ -192,0 +188,3 @@
++        strangers = [r for r in f["release_signals"] if r["versions_without_release"]]
++        if strangers:
++            self.add("Versions named next to change wording that match no collected release. They may belong to another project: " + ", ".join(f"{self.ref(r['number'])} ({safe(', '.join(r['versions_without_release'][:4]))})" for r in strangers[:10]) + ".", "")

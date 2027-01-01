@@ -1,0 +1,576 @@
+{
+ "schema": "repoguardian-evidence/1",
+ "collected_at": "2026-12-30T10:06:51+00:00",
+ "access": {
+  "via": "github-cli",
+  "read_only": true,
+  "requests_used": 28
+ },
+ "repository": {
+  "full_name": "romil569/RepoGuardian-Demo",
+  "url": "https://github.com/romil569/RepoGuardian-Demo",
+  "description": "Safe demonstration repository for RepoGuardian AI maintainer assistant.",
+  "private": false,
+  "archived": false,
+  "fork": false,
+  "default_branch": "main",
+  "language": "Python",
+  "topics": [],
+  "stars": 0,
+  "forks": 2,
+  "size_kb": 4,
+  "has_issues": true,
+  "license": null,
+  "created_at": "2026-08-19T16:29:13Z",
+  "pushed_at": "2026-08-19T16:33:39Z"
+ },
+ "coverage": {
+  "pull_requests": {
+   "status": "complete",
+   "note": "4 open PRs collected"
+  },
+  "issues": {
+   "status": "complete",
+   "note": "14 open issues collected"
+  },
+  "recent_activity": {
+   "status": "complete",
+   "note": ""
+  },
+  "releases": {
+   "status": "complete",
+   "note": "3 most recent releases"
+  },
+  "commits": {
+   "status": "complete",
+   "note": "0 commits in 90 days"
+  },
+  "source_tree": {
+   "status": "complete",
+   "note": "8 files"
+  },
+  "unreleased_changes": {
+   "status": "complete",
+   "note": "GitHub lists at most 300 changed files here"
+  },
+  "key_files": {
+   "status": "complete",
+   "note": "README and root manifests only"
+  },
+  "pull_request_details": {
+   "status": "complete",
+   "note": "changed files read for 4 of 4 collected PRs."
+  },
+  "requested_items": {
+   "status": "complete",
+   "note": ""
+  }
+ },
+ "pulls": [
+  {
+   "number": 18,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/pull/18",
+   "state": "open",
+   "draft": false,
+   "title": "fix: improve error messages for unsupported file types (#13)",
+   "body": "## Summary\nAdds a `validate_upload` function that returns descriptive error messages instead of a generic \"upload failed\" when users upload unsupported file types.\n\n## Changes\n- Added `validate_upload()` that returns specific error messages for unsupported types and oversized files\n- Error messages include the actual file type and list accepted types (e.g., \"Unsupported file type: text/plain. Accepted types: image/jpeg, image/png\")\n- Added tests for the new validation function\n\n## Why\nThe current error message just says \"upload failed\" which doesn't help users understand what went wrong or how to fix it.\n\nCloses #13",
+   "labels": [],
+   "author": "contributor-1",
+   "bot": false,
+   "base": "main",
+   "head_sha": "61d547ff78cb9b3e97ad2bc1d8af043c5e1f0b69",
+   "created_at": "2026-08-19T16:37:49Z",
+   "updated_at": "2026-08-19T16:37:49Z",
+   "merged_at": null,
+   "detail": {
+    "additions": 41,
+    "deletions": 1,
+    "changed_files": 2,
+    "mergeable_state": "clean",
+    "files_truncated": false,
+    "files": [
+     {
+      "path": "src/repoguardian_demo/uploads.py",
+      "status": "modified",
+      "additions": 20,
+      "deletions": 0
+     },
+     {
+      "path": "tests/test_uploads.py",
+      "status": "modified",
+      "additions": 21,
+      "deletions": 1
+     }
+    ],
+    "reviews": [],
+    "checks": []
+   }
+  },
+  {
+   "number": 17,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/pull/17",
+   "state": "open",
+   "draft": false,
+   "title": "Fix README installation typo",
+   "body": "Small documentation-only demo PR relevant to issue #5.",
+   "labels": [],
+   "author": "romil569",
+   "bot": false,
+   "base": "main",
+   "head_sha": "1b40c906460f830c86928d436d35b343572f7086",
+   "created_at": "2026-08-19T16:33:42Z",
+   "updated_at": "2026-08-19T16:33:42Z",
+   "merged_at": null,
+   "detail": {
+    "additions": 2,
+    "deletions": 0,
+    "changed_files": 1,
+    "mergeable_state": "clean",
+    "files_truncated": false,
+    "files": [
+     {
+      "path": "README.md",
+      "status": "modified",
+      "additions": 2,
+      "deletions": 0
+     }
+    ],
+    "reviews": [],
+    "checks": []
+   }
+  },
+  {
+   "number": 16,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/pull/16",
+   "state": "open",
+   "draft": false,
+   "title": "Improve large image upload handling",
+   "body": "Adds a small rejection reason helper for upload-related triage. Relevant to issues #6, #8, #10, and #11.",
+   "labels": [],
+   "author": "romil569",
+   "bot": false,
+   "base": "main",
+   "head_sha": "06a06e82fc753af6551ff3648cfe45ce8f20b917",
+   "created_at": "2026-08-19T16:33:19Z",
+   "updated_at": "2026-08-19T16:33:19Z",
+   "merged_at": null,
+   "detail": {
+    "additions": 8,
+    "deletions": 0,
+    "changed_files": 1,
+    "mergeable_state": "clean",
+    "files_truncated": false,
+    "files": [
+     {
+      "path": "src/repoguardian_demo/uploads.py",
+      "status": "modified",
+      "additions": 8,
+      "deletions": 0,
+      "patch": "@@ -8,3 +8,11 @@ def normalize_content_type(content_type: str) -> str:\n \n def can_upload_image(size_mb: int, content_type: str) -> bool:\n     return size_mb <= MAX_IMAGE_MB and normalize_content_type(content_type) in SUPPORTED_IMAGE_TYPES\n+\n+\n+def upload_rejection_reason(size_mb: int, content_type: str) -> str | None:\n+    if size_mb > MAX_IMAGE_MB:\n+        return \"image-too-large\"\n+    if normalize_content_type(content_type) not in SUPPORTED_IMAGE_TYPES:\n+        return \"unsupported-image-type\"\n+    return None"
+     }
+    ],
+    "reviews": [],
+    "checks": []
+   }
+  },
+  {
+   "number": 15,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/pull/15",
+   "state": "open",
+   "draft": false,
+   "title": "Refactor authentication middleware",
+   "body": "Tiny demo PR that extracts authentication validation constants for maintainability. Relevant to login validation issues.",
+   "labels": [],
+   "author": "romil569",
+   "bot": false,
+   "base": "main",
+   "head_sha": "19d8aee95b2fdc654969123cf726b1270e943226",
+   "created_at": "2026-08-19T16:32:56Z",
+   "updated_at": "2026-08-19T16:32:56Z",
+   "merged_at": null,
+   "detail": {
+    "additions": 2,
+    "deletions": 1,
+    "changed_files": 1,
+    "mergeable_state": "clean",
+    "files_truncated": false,
+    "files": [
+     {
+      "path": "src/repoguardian_demo/auth.py",
+      "status": "modified",
+      "additions": 2,
+      "deletions": 1,
+      "patch": "@@ -1,6 +1,7 @@\n import logging\n \n logger = logging.getLogger(__name__)\n+MIN_PASSWORD_LENGTH = 8\n \n \n def normalize_email(value: str) -> str:\n@@ -13,6 +14,6 @@ def has_supported_domain(email: str) -> bool:\n \n def is_valid_login(email: str, password: str) -> bool:\n     normalized = normalize_email(email)\n-    valid = \"@\" in normalized and has_supported_domain(normalized) and len(password) >= 8\n+    valid = \"@\" in normalized and has_supported_domain(normalized) and len(password) >= MIN_PASSWORD_LENGTH\n     logger.info(\"login validation evaluated for normalized email domain\")\n     return valid"
+     }
+    ],
+    "reviews": [],
+    "checks": []
+   }
+  }
+ ],
+ "issues": [
+  {
+   "number": 14,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/issues/14",
+   "state": "open",
+   "title": "Clarify changelog entry for v1.2.0",
+   "body": "The v1.2.0 changelog mentions upload changes but does not explain what changed. Please add one sentence so maintainers can connect regressions to release context.",
+   "labels": [
+    "documentation"
+   ],
+   "author": "romil569",
+   "bot": false,
+   "association": "OWNER",
+   "comments": 0,
+   "reactions": 0,
+   "assigned": false,
+   "milestone": null,
+   "created_at": "2026-08-19T16:32:10Z",
+   "updated_at": "2026-08-19T16:32:10Z",
+   "closed_at": null
+  },
+  {
+   "number": 13,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/issues/13",
+   "state": "open",
+   "title": "Improve error message for unsupported file types",
+   "body": "When a user uploads a text file, the error currently says upload failed. It should say the file type is unsupported and list accepted types.",
+   "labels": [
+    "enhancement"
+   ],
+   "author": "romil569",
+   "bot": false,
+   "association": "OWNER",
+   "comments": 0,
+   "reactions": 0,
+   "assigned": false,
+   "milestone": null,
+   "created_at": "2026-08-19T16:32:08Z",
+   "updated_at": "2026-08-19T16:32:08Z",
+   "closed_at": null
+  },
+  {
+   "number": 12,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/issues/12",
+   "state": "open",
+   "title": "Update pytest dependency",
+   "body": "Please review and update the pytest development dependency to the current approved version for this demo repository. No production behavior should change.",
+   "labels": [
+    "maintenance"
+   ],
+   "author": "romil569",
+   "bot": false,
+   "association": "OWNER",
+   "comments": 0,
+   "reactions": 0,
+   "assigned": false,
+   "milestone": null,
+   "created_at": "2026-08-19T16:32:06Z",
+   "updated_at": "2026-08-19T16:32:06Z",
+   "closed_at": null
+  },
+  {
+   "number": 11,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/issues/11",
+   "state": "open",
+   "title": "Valid image attachments rejected as unsupported",
+   "body": "The attachment flow says valid images are unsupported. I tested a normal screenshot PNG and a JPEG export, both below the documented size limit.",
+   "labels": [
+    "bug",
+    "possible-duplicate"
+   ],
+   "author": "romil569",
+   "bot": false,
+   "association": "OWNER",
+   "comments": 0,
+   "reactions": 0,
+   "assigned": false,
+   "milestone": null,
+   "created_at": "2026-08-19T16:32:04Z",
+   "updated_at": "2026-08-19T16:32:04Z",
+   "closed_at": null
+  },
+  {
+   "number": 10,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/issues/10",
+   "state": "open",
+   "title": "PNG upload fails for small files",
+   "body": "Small PNG files under 1 MB are rejected as unsupported even though PNG is documented as allowed. This started after the recent upload handler refactor.",
+   "labels": [
+    "bug",
+    "possible-duplicate"
+   ],
+   "author": "romil569",
+   "bot": false,
+   "association": "OWNER",
+   "comments": 0,
+   "reactions": 0,
+   "assigned": false,
+   "milestone": null,
+   "created_at": "2026-08-19T16:32:02Z",
+   "updated_at": "2026-08-19T16:32:02Z",
+   "closed_at": null
+  },
+  {
+   "number": 9,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/issues/9",
+   "state": "open",
+   "title": "Password reset email shows raw error code",
+   "body": "Steps to reproduce:\n1. Open the password reset form.\n2. Enter tester@example.com.\n3. Disconnect network before submitting.\n4. Submit the form.\n\nExpected behavior:\nA friendly retry message is shown.\n\nActual behavior:\nThe page displays ERR_DEMO_NETWORK_RESET directly.\n\nEnvironment:\nWindows 11, Chrome 128, Python 3.12.\n\nVersion:\nv1.2.0.\n\nError message:\nERR_DEMO_NETWORK_RESET.",
+   "labels": [
+    "bug"
+   ],
+   "author": "romil569",
+   "bot": false,
+   "association": "OWNER",
+   "comments": 0,
+   "reactions": 0,
+   "assigned": false,
+   "milestone": null,
+   "created_at": "2026-08-19T16:32:00Z",
+   "updated_at": "2026-08-19T16:32:00Z",
+   "closed_at": null
+  },
+  {
+   "number": 8,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/issues/8",
+   "state": "open",
+   "title": "File upload stopped working after v1.2.0",
+   "body": "File upload worked in v1.1.0 but stopped after fictional release v1.2.0. The changelog says upload handling was refactored in v1.2.0, so this may be a release regression.\n\nExpected: PNG and JPEG files under 10 MB upload successfully.\nActual: the upload form rejects valid PNG files.",
+   "labels": [
+    "bug",
+    "high-priority"
+   ],
+   "author": "romil569",
+   "bot": false,
+   "association": "OWNER",
+   "comments": 0,
+   "reactions": 0,
+   "assigned": false,
+   "milestone": null,
+   "created_at": "2026-08-19T16:31:58Z",
+   "updated_at": "2026-08-19T16:31:58Z",
+   "closed_at": null,
+   "thread": []
+  },
+  {
+   "number": 7,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/issues/7",
+   "state": "open",
+   "title": "Add dark mode support",
+   "body": "Please add a dark mode option for maintainers who work in low-light environments. A simple persisted theme preference would be enough for the first version.",
+   "labels": [
+    "enhancement"
+   ],
+   "author": "romil569",
+   "bot": false,
+   "association": "OWNER",
+   "comments": 0,
+   "reactions": 0,
+   "assigned": false,
+   "milestone": null,
+   "created_at": "2026-08-19T16:31:57Z",
+   "updated_at": "2026-08-19T16:31:57Z",
+   "closed_at": null
+  },
+  {
+   "number": 6,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/issues/6",
+   "state": "open",
+   "title": "Application freezes when uploading large images",
+   "body": "Uploading a 25 MB JPEG makes the demo app stop responding for about 30 seconds.\n\nSteps:\n1. Start the demo app locally.\n2. Choose an image larger than 20 MB.\n3. Submit the upload form.\n\nExpected: the app rejects the file quickly with a size message.\nActual: the interface freezes before showing an error.\nEnvironment: Windows 11, Python 3.12, Edge.",
+   "labels": [
+    "bug"
+   ],
+   "author": "romil569",
+   "bot": false,
+   "association": "OWNER",
+   "comments": 0,
+   "reactions": 0,
+   "assigned": false,
+   "milestone": null,
+   "created_at": "2026-08-19T16:31:55Z",
+   "updated_at": "2026-08-19T16:31:55Z",
+   "closed_at": null
+  },
+  {
+   "number": 5,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/issues/5",
+   "state": "open",
+   "title": "Typo in installation section of README",
+   "body": "The installation section says \"Run Test\" in one place where it should probably say \"Run Tests\". Low impact documentation cleanup.",
+   "labels": [
+    "documentation"
+   ],
+   "author": "romil569",
+   "bot": false,
+   "association": "OWNER",
+   "comments": 0,
+   "reactions": 0,
+   "assigned": false,
+   "milestone": null,
+   "created_at": "2026-08-19T16:31:53Z",
+   "updated_at": "2026-08-19T16:31:53Z",
+   "closed_at": null
+  },
+  {
+   "number": 4,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/issues/4",
+   "state": "open",
+   "title": "API key appears in application logs",
+   "body": "A fictional demo credential-like value appears to be written to local application logs during failed login attempts. This report does not include any real secret. Please review logging behavior and ensure sensitive values are redacted.",
+   "labels": [
+    "bug",
+    "high-priority",
+    "security-review"
+   ],
+   "author": "romil569",
+   "bot": false,
+   "association": "OWNER",
+   "comments": 0,
+   "reactions": 0,
+   "assigned": false,
+   "milestone": null,
+   "created_at": "2026-08-19T16:31:51Z",
+   "updated_at": "2026-08-19T16:31:51Z",
+   "closed_at": null
+  },
+  {
+   "number": 3,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/issues/3",
+   "state": "open",
+   "title": "Application is not working",
+   "body": "The app is not working for me. Please fix.",
+   "labels": [
+    "needs-info"
+   ],
+   "author": "romil569",
+   "bot": false,
+   "association": "OWNER",
+   "comments": 0,
+   "reactions": 0,
+   "assigned": false,
+   "milestone": null,
+   "created_at": "2026-08-19T16:31:49Z",
+   "updated_at": "2026-08-19T16:31:49Z",
+   "closed_at": null
+  },
+  {
+   "number": 2,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/issues/2",
+   "state": "open",
+   "title": "Authentication crashes after latest update",
+   "body": "The authentication flow crashes right after the newest update. It sounds similar to the login validation problem, but the UI shows a blank screen instead of the normal error banner.\n\nBrowser: Edge on Windows 11\nDemo version: latest fictional release",
+   "labels": [
+    "bug",
+    "possible-duplicate"
+   ],
+   "author": "romil569",
+   "bot": false,
+   "association": "OWNER",
+   "comments": 0,
+   "reactions": 0,
+   "assigned": false,
+   "milestone": null,
+   "created_at": "2026-08-19T16:31:47Z",
+   "updated_at": "2026-08-19T16:31:47Z",
+   "closed_at": null
+  },
+  {
+   "number": 1,
+   "url": "https://github.com/romil569/RepoGuardian-Demo/issues/1",
+   "state": "open",
+   "title": "Login fails after version 2.1",
+   "body": "After updating the demo app to version 2.1, users with valid email/password combinations see a generic login failure. Reverting to the previous build appears to avoid the problem.\n\nSteps:\n1. Install the fictional v2.1 build.\n2. Open the login screen.\n3. Enter a valid demo account.\n4. Submit the form.\n\nExpected: user reaches the dashboard.\nActual: login fails with \"Unable to validate credentials\".",
+   "labels": [
+    "bug",
+    "high-priority"
+   ],
+   "author": "romil569",
+   "bot": false,
+   "association": "OWNER",
+   "comments": 0,
+   "reactions": 0,
+   "assigned": false,
+   "milestone": null,
+   "created_at": "2026-08-19T16:31:45Z",
+   "updated_at": "2026-08-19T16:31:45Z",
+   "closed_at": null
+  }
+ ],
+ "recent": {
+  "days": 30,
+  "issues_opened": 0,
+  "issues_closed": 0,
+  "prs_opened": 0,
+  "prs_merged": 0
+ },
+ "releases": [
+  {
+   "tag": "v1.2.0",
+   "name": "v1.2.0",
+   "url": "https://github.com/romil569/RepoGuardian-Demo/releases/tag/v1.2.0",
+   "prerelease": false,
+   "published_at": "2026-08-19T16:32:30Z",
+   "notes": "Updates authentication validation and refactors file upload handling. This fictional release intentionally gives later regression analysis useful context."
+  },
+  {
+   "tag": "v1.1.0",
+   "name": "v1.1.0",
+   "url": "https://github.com/romil569/RepoGuardian-Demo/releases/tag/v1.1.0",
+   "prerelease": false,
+   "published_at": "2026-08-19T16:32:29Z",
+   "notes": "Adds basic image upload checks and documentation updates for local maintainers."
+  },
+  {
+   "tag": "v1.0.0",
+   "name": "v1.0.0",
+   "url": "https://github.com/romil569/RepoGuardian-Demo/releases/tag/v1.0.0",
+   "prerelease": false,
+   "published_at": "2026-08-19T16:32:28Z",
+   "notes": "Initial fictional demo application with login and image upload helpers."
+  }
+ ],
+ "commits": {
+  "days": 90,
+  "items": []
+ },
+ "tree": {
+  "commit": "9a887363c0b3d1f63e0f8ebb1d1aa0d958097dfb",
+  "paths": [
+   "CHANGELOG.md",
+   "README.md",
+   "requirements.txt",
+   "src/repoguardian_demo/__init__.py",
+   "src/repoguardian_demo/auth.py",
+   "src/repoguardian_demo/uploads.py",
+   "tests/test_auth.py",
+   "tests/test_uploads.py"
+  ]
+ },
+ "unreleased": {
+  "base": "v1.2.0",
+  "url": "https://github.com/romil569/RepoGuardian-Demo/compare/v1.2.0...main",
+  "ahead_by": 0,
+  "behind_by": 0,
+  "files": []
+ },
+ "files": {
+  "README.md": "# RepoGuardian Demo\n\nSafe demonstration repository for RepoGuardian AI maintainer assistant.\n\n## Install\n\n```bash\npython -m pip install -r requirements.txt\n```\n\nUse Python 3.12 or newer for local development.\n\n## Run Tests\n\n```bash\npython -m pytest\n```\n\nThis repository intentionally contains small fictional issues, releases, and pull requests for maintainer-assistant testing.\n",
+  "requirements.txt": "pytest==8.4.1\n"
+ },
+ "totals": {
+  "open_issues": 14,
+  "open_prs": 4
+ },
+ "focus": {
+  "prs": [
+   15,
+   16
+  ],
+  "issues": [
+   8
+  ]
+ },
+ "redactions": []
+}

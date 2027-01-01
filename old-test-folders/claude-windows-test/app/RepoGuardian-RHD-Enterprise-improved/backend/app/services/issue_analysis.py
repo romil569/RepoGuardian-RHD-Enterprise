@@ -1,0 +1,347 @@
+"""Deterministic analysis of single issues.
+
+Every `confidence` here is the strength of the rule that fired, on a fixed scale.
+It is not a measured probability; docs/evaluation.md has the measured numbers.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy.orm import Session
+
+from app.agents.tools.analysis import classify_issue
+from app.core.config import settings
+from app.db.models import Issue, PullRequest, Release
+from app.services.text import cosine, tokenize
+
+SYNONYMS = {
+    **dict.fromkeys(["login", "logon", "signin", "sign-in", "authenticate", "authentication", "password", "credential"], "auth"),
+    **dict.fromkeys(["crash", "break", "broken", "broke", "error", "exception", "traceback", "failure", "reject", "stopp", "stop"], "fail"),
+    **dict.fromkeys(["freeze", "frozen", "hang", "lag", "latency", "performance", "slowness"], "slow"),
+    **dict.fromkeys(["docs", "doc", "readme"], "documentation"),
+    **dict.fromkeys(["picture", "photo", "png", "jpeg", "jpg"], "image"),
+    **dict.fromkeys(["startup", "boot", "launch"], "start"),
+}
+# Words that say little about WHICH problem is described.
+GENERIC = frozenset(
+    "fail issue bug problem work use user add support update upgrade latest release new version app application system please fix get make see try run expect expected actual step reproduce "
+    "environment window linux macos python node item change valid still newest require need want provide describe message".split()
+)
+
+SECURITY_RULES: tuple[tuple[str, float, re.Pattern[str]], ...] = tuple(
+    (code, weight, re.compile(pattern, re.I))
+    for code, weight, pattern in (
+        ("KNOWN_CVE", 0.5, r"\bCVE-\d{4}-\d{4,}\b|\bGHSA(?:-[a-z0-9]{4}){3}\b"),
+        ("CREDENTIAL_EXPOSURE", 0.45, r"\b(?:api[ _-]?key|token|secret|password|credential|private key)s?\b.{0,40}\b(?:leak\w*|expos\w*|appears?|logged|in (?:the )?logs?|plain ?text|visible|printed)\b|\b(?:leak\w*|expos\w*)\b.{0,40}\b(?:api[ _-]?key|token|secret|password|credential)s?\b"),
+        ("AUTHENTICATION_BYPASS", 0.45, r"\bauth(?:entication|orization)?[ -]bypass|\bbypass(?:es|ing)? (?:the )?(?:auth|login|permission)|\bprivilege escalation|\bwithout (?:being )?(?:authenticated|logged in|permission)"),
+        ("INJECTION_REPORT", 0.45, r"\b(?:sql|command|code|shell|template|header|ldap) injection|\bxss\b|\bcross[- ]site|\bcsrf\b|\bssrf\b|\bpath traversal|\bdirectory traversal"),
+        ("RCE_INDICATOR", 0.5, r"\bremote code execution|\bRCE\b|\barbitrary code"),
+        ("DEPENDENCY_VULNERABILITY", 0.4, r"\bvulnerab\w+ (?:dependenc|package|version|in )|\b(?:dependenc\w+|package) .{0,20}vulnerab"),
+        ("DESCRIBED_ATTACK", 0.25, r"\battackers?\b.{0,30}\b(?:can|could|may|to|keeps?|gains?|reads?)\b|\ballows? (?:an |any )?(?:attacker|anonymous|unauthenticated)|\bexploit(?:s|ed|able)?\b"),
+        ("GENERAL_SECURITY_WORDING", 0.2, r"\bvulnerabilit\w*|\bsecurity (?:issue|flaw|hole|risk|bug|problem)|\bsensitive (?:data|information)"),
+    )
+)
+NEGATION = re.compile(r"\b(?:no|not|without|never|isn't|not a|no real)\b[^.!?\n]{0,40}$", re.I)
+
+RELEASE_WORDING = re.compile(
+    r"\b(?:after|since|when|from|following|in)\b[^.!?\n]{0,25}\b(?:update|updating|upgrade|upgrading|release|v?\d+\.\d+(?:\.\d+)?)\b|\b(?:stopped working|regression|used to work|worked (?:fine |well )?(?:in|on|before|until)|no longer works?)\b",
+    re.I,
+)
+PRIORITY_LABEL = re.compile(r"\b(?:p0|p1|critical|blocker|urgent|high[- ]?priority|priority[:/ -]*(?:high|critical))\b", re.I)
+
+REQUIREMENTS: dict[str, dict[str, str]] = {
+    "BUG": {
+        "steps to reproduce": r"steps?\s*(?:to reproduce)?\s*:|to reproduce|reproduc(?:e|tion|er)|minimal example|```|^\s*1[.)]\s",
+        "expected behavior": r"\bexpect(?:ed|s)?\b|\bshould (?:be|have|return|show|work)",
+        "actual behavior": r"\bactual(?:ly)?\b|\binstead\b|\bbut (?:it|the|i)\b|\bcurrently\b|\bgot\b|\breturns?\b|\bshows?\b",
+        "environment": r"\benvironment\b|\bwindows\b|\bmac ?os\b|\blinux\b|\bubuntu\b|\bchrome\b|\bfirefox\b|\bsafari\b|\bedge\b|\bandroid\b|\bios\b|\bdocker\b|\bpython \d|\bnode \d",
+        "application/library version": r"\bversion\b|\bv?\d+\.\d+(?:\.\d+)?\b",
+        "error message/logs": r"\berror\b|\bexception\b|\btraceback\b|\bstack ?trace\b|\blogs?\b|\bcode \d{3}\b",
+    },
+    "PERFORMANCE": {
+        "workload/input size": r"\b\d+\s*(?:mb|gb|kb|k|rows|items|files|requests|users)\b|\blarge\b|\bworkload\b",
+        "expected performance": r"\bexpect(?:ed)?\b|\bused to take\b|\bshould take\b|\bcompared (?:to|with)\b",
+        "actual performance": r"\bactual\b|\bfreez|\bslow|\btakes?\b|\bseconds?\b",
+        "environment": r"\benvironment\b|\bwindows\b|\bmac ?os\b|\blinux\b|\bchrome\b|\bedge\b|\bpython\b|\bnode\b",
+        "version": r"\bversion\b|\bv?\d+\.\d+(?:\.\d+)?\b",
+        "timings": r"\b\d+(?:\.\d+)?\s*(?:s|sec|seconds?|ms|minutes?|x)\b",
+    },
+    "SECURITY_RELATED": {
+        "affected area": r"\bapi\b|\blogs?\b|\bauth|\bendpoint\b|\bfile\b|\bmodule\b|\bdependenc|\bpackage\b",
+        "impact": r"\bimpact\b|\bexpos|\bsensitive\b|\bleak|\battacker\b|\ballows?\b|\bsecurity\b",
+    },
+    "DOCUMENTATION": {"location": r"\breadme\b|\bsection\b|\bpage\b|\binstallation\b|\bdocs?\b|https?://", "proposed correction": r"\btypo\b|\bshould\b|\breplace\b|\binstead\b|\bmissing\b|\boutdated\b"},
+    "FEATURE_REQUEST": {
+        "use case": r"\buse case\b|\bso (?:that|i|we|users)\b|\busers?\b|\bwhen\b|\bbecause\b|\bfor example\b|\bneed\b",
+        "expected benefit": r"\bbenefit\b|\ballow|\bhelp|\beasier\b|\bfaster\b|\bsupport\b|\bimprove",
+        "current limitation": r"\bcurrent(?:ly)?\b|\blimitation\b|\bcan(?:not|'t)\b|\bno way\b|\bnot (?:possible|supported)\b|\btoday\b",
+    },
+}
+
+
+def issue_text(issue: Issue) -> str:
+    return f"{issue.title}\n{issue.body or ''}\n{' '.join(issue.labels or [])}"
+
+
+def as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def concept_vector(issue: Issue) -> dict[str, float]:
+    """Title-weighted term weights with synonyms folded and generic words damped."""
+    weights: dict[str, float] = {}
+    for text, weight in ((issue.title or "", 3.0), ((issue.body or "")[:6000], 1.0)):
+        for token in tokenize(text):
+            if re.fullmatch(r"v?[\d.]+\S*", token):
+                continue
+            concept = SYNONYMS.get(token, token)
+            weights[concept] = weights.get(concept, 0.0) + weight
+    return {term: (1 + math.log(value)) * (0.3 if term in GENERIC else 1.0) for term, value in weights.items() if value >= 1}
+
+
+def distinctive_terms(vector: dict[str, float]) -> set[str]:
+    return {term for term in vector if term not in GENERIC and len(term) > 2}
+
+
+def duplicate_state(score: float) -> str:
+    if score >= settings.duplicate_very_likely_threshold:
+        return "VERY_LIKELY_DUPLICATE"
+    return "POSSIBLE_DUPLICATE" if score >= settings.duplicate_possible_threshold else "UNLIKELY_DUPLICATE"
+
+
+def title_concepts(issue: Issue) -> set[str]:
+    return {SYNONYMS.get(token, token) for token in tokenize(issue.title) if not re.fullmatch(r"v?[\d.]+\S*", token)}
+
+
+def score_duplicate(left: Issue, right: Issue, left_vector: dict[str, float], right_vector: dict[str, float], left_category: str, right_category: str) -> dict[str, object]:
+    semantic = cosine(left_vector, right_vector)
+    left_title, right_title = title_concepts(left), title_concepts(right)
+    title = len(left_title & right_title) / len(left_title | right_title) if left_title | right_title else 0.0
+    shared = distinctive_terms(left_vector) & distinctive_terms(right_vector)
+    shared_title = {term for term in left_title & right_title if term not in GENERIC}
+    same_category = left_category == right_category
+    score = 0.6 * semantic + 0.3 * title + (0.1 if same_category else -0.05) + min(len(shared), 5) * 0.02
+    if shared_title and same_category:
+        score += 0.08
+    if not shared:
+        score = min(score, 0.25)
+    if len(shared_title) == 1 and semantic < 0.5:
+        # One word in common between the titles needs a clearly similar description behind it.
+        score = min(score, settings.duplicate_possible_threshold - 0.01)
+    if not shared_title:
+        # Same vocabulary but different subject lines is usually "same area", not "same bug".
+        score = min(score, settings.duplicate_possible_threshold - 0.01)
+    score = max(0.0, min(score, 1.0))
+    why = []
+    if shared_title:
+        why.append("titles share: " + ", ".join(sorted(shared_title)[:4]))
+    if shared - shared_title:
+        why.append("both mention: " + ", ".join(sorted(shared - shared_title)[:4]))
+    if same_category:
+        why.append(f"same category ({left_category.lower().replace('_', ' ')})")
+    return {
+        "candidate_issue_id": right.id,
+        "github_issue_number": right.github_issue_number,
+        "title": right.title,
+        "url": right.html_url,
+        "state": right.state,
+        "semantic_similarity": round(semantic, 4),
+        "keyword_overlap": round(title, 4),
+        "category_match": same_category,
+        "final_duplicate_score": round(score, 4),
+        "duplicate_state": duplicate_state(score),
+        "why_similar": "; ".join(why) if shared else "Only weak, generic wording in common.",
+    }
+
+
+def duplicate_result(candidates: list[dict[str, object]], limit: int) -> dict[str, object]:
+    ranked = sorted(candidates, key=lambda item: (-float(item["final_duplicate_score"]), int(item["github_issue_number"])))[:limit]
+    return {
+        "duplicate_candidates": ranked,
+        "top_score": ranked[0]["final_duplicate_score"] if ranked else 0.0,
+        "duplicate_state": ranked[0]["duplicate_state"] if ranked else "UNLIKELY_DUPLICATE",
+    }
+
+
+def analyze_duplicates(db: Session, issue: Issue, limit: int = 5) -> dict[str, object]:
+    vector, category = concept_vector(issue), str(classify_issue(issue)["category"])
+    others = db.query(Issue).filter(Issue.repository_id == issue.repository_id, Issue.id != issue.id)
+    return duplicate_result([score_duplicate(issue, other, vector, concept_vector(other), category, str(classify_issue(other)["category"])) for other in others], limit)
+
+
+def analyze_completeness(issue: Issue, category: str) -> dict[str, object]:
+    text = f"{issue.title}\n{issue.body or ''}"
+    requirements = REQUIREMENTS.get(category)
+    if requirements is None:
+        length = len((issue.body or "").strip())
+        requirements_met = {"description": length >= 40}
+    else:
+        requirements_met = {name: bool(re.search(pattern, text, re.I | re.M)) for name, pattern in requirements.items()}
+    available = [name for name, met in requirements_met.items() if met]
+    missing = [name for name, met in requirements_met.items() if not met]
+    score = int(100 * len(available) / len(requirements_met))
+    if category in {"DOCUMENTATION", "FEATURE_REQUEST"}:
+        score = max(score, 60)  # these are actionable without a full template
+    questions = [f"Please provide {item}." for item in missing]
+    return {
+        "completeness_score": score,
+        "score": score,
+        "available_information": available,
+        "missing_information": missing,
+        "recommended_follow_up_questions": questions,
+        "recommended_follow_up": " ".join(questions),
+        "issue_type_specific_requirements": list(requirements_met),
+        "confidence": 0.7,
+    }
+
+
+def analyze_security(issue: Issue) -> dict[str, object]:
+    text = f"{issue.title}\n{issue.body or ''}"
+    signals: dict[str, float] = {}
+    quotes: list[str] = []
+    for code, weight, pattern in SECURITY_RULES:
+        for match in pattern.finditer(text):
+            if NEGATION.search(text[max(0, match.start() - 60) : match.start()]):
+                continue  # "no secret exposure" is not a security report
+            signals[code] = weight
+            quotes.append(re.sub(r"\s+", " ", match.group(0)).strip()[:80])
+            break
+    if any(re.search(r"\bsecurity\b|vulnerab", label.replace("-", " ").replace("_", " "), re.I) for label in issue.labels or []):
+        signals["SECURITY_REVIEW_LABEL"] = 0.4
+    score = round(min(1.0, sum(signals.values()) + 0.05), 2)
+    if score >= settings.security_escalation_threshold:
+        state, handling = "HIGH_SECURITY_SIGNAL", "Route to a maintainer or security review. Do not ask the reporter to post secrets or exploit details publicly."
+    elif score >= 0.4:
+        state, handling = "POSSIBLE_SECURITY_SENSITIVE", "Read this privately first, in case it contains sensitive details."
+    else:
+        state, handling = "LOW_SECURITY_SIGNAL", "No special security handling is indicated by the issue text."
+    return {"security_state": state, "confidence": score, "signals": sorted(signals), "matched_text": quotes, "recommended_handling": handling, "limitation": "Based on wording and labels only. This does not confirm a vulnerability."}
+
+
+def mentions_release(issue: Issue) -> bool:
+    return bool(RELEASE_WORDING.search(f"{issue.title}\n{issue.body or ''}")) or any("regression" in label.lower() for label in issue.labels or [])
+
+
+def release_regression(issue: Issue, releases: list[Release], related_prs: list[dict[str, object]] | None = None) -> dict[str, object]:
+    """Link an issue to releases it names, or to the release just before it was opened."""
+    text = f"{issue.title}\n{issue.body or ''}".lower()
+    matching: list[dict[str, object]] = []
+    named = temporal = False
+    if mentions_release(issue):
+        created = as_utc(issue.created_at)
+        for release in releases:
+            tag = release.tag.lower()
+            bare = tag.lstrip("v")
+            is_named = bool(re.search(rf"(?<![\w.]){re.escape(tag)}(?![\w.]*\d)", text)) or (bare[:1].isdigit() and "." in bare and bool(re.search(rf"(?<![\d.])v?{re.escape(bare)}(?![\d]|\.\d)", text)))
+            published = as_utc(release.published_at)
+            is_recent = bool(created and published and timedelta(0) <= created - published <= timedelta(days=21))
+            if is_named or (is_recent and not temporal):
+                named, temporal = named or is_named, temporal or is_recent
+                matching.append({"id": release.id, "tag": release.tag, "title": release.name or release.tag, "url": release.html_url, "basis": "named in the issue" if is_named else "published shortly before the issue was opened"})
+        state = "STRONG_TEMPORAL_CORRELATION" if named and temporal else "POSSIBLE_POST_RELEASE_REGRESSION"
+    else:
+        state = "NO_RELEASE_CORRELATION"
+    return {
+        "regression_state": state,
+        "confidence": {"STRONG_TEMPORAL_CORRELATION": 0.75, "POSSIBLE_POST_RELEASE_REGRESSION": 0.5}.get(state, 0.6),
+        "matching_releases": matching[:3],
+        "related_pull_requests": related_prs or [],
+        "explanation": "The timing or wording points to a release. That is correlation, not proof of causation; compare the release changes before concluding."
+        if state != "NO_RELEASE_CORRELATION"
+        else "The issue does not mention a release or an upgrade.",
+    }
+
+
+def analyze_release_regression(db: Session, issue: Issue, related_prs: list[dict[str, object]] | None = None) -> dict[str, object]:
+    releases = db.query(Release).filter_by(repository_id=issue.repository_id).order_by(Release.published_at.desc().nullslast()).limit(30).all()
+    return release_regression(issue, releases, related_prs)
+
+
+def analyze_related_pull_requests(db: Session, issue: Issue, limit: int = 4) -> list[dict[str, object]]:
+    vector = concept_vector(issue)
+    terms = distinctive_terms(vector)
+    results = []
+    for pr in db.query(PullRequest).filter_by(repository_id=issue.repository_id):
+        text = f"{pr.title}\n{pr.body or ''}"
+        linked = bool(re.search(rf"(?:#|/issues/){issue.github_issue_number}\b", text)) or bool(re.search(rf"(?:#|/pull/){pr.github_pr_number}\b", issue.body or ""))
+        weights: dict[str, float] = {}
+        for token in tokenize(f"{pr.title} {pr.title} {(pr.body or '')[:4000]} {' '.join(str(item.get('path')) for item in (pr.files or [])[:50])}"):
+            concept = SYNONYMS.get(token, token)
+            weights[concept] = weights.get(concept, 0.0) + (0.3 if concept in GENERIC else 1.0)
+        shared = terms & set(weights)
+        score = 1.0 if linked else min(0.95, cosine(vector, weights) + min(len(shared), 4) * 0.04)
+        if linked or (len(shared) >= 2 and score >= 0.18):
+            results.append(
+                {
+                    "id": pr.id,
+                    "number": pr.github_pr_number,
+                    "title": pr.title,
+                    "url": pr.html_url,
+                    "state": pr.state,
+                    "relevance_score": round(score, 4),
+                    "linked": linked,
+                    "why_relevant": "One of the two refers to the other by number." if linked else "Shared terms: " + ", ".join(sorted(shared)[:5]),
+                }
+            )
+    return sorted(results, key=lambda item: item["relevance_score"], reverse=True)[:limit]
+
+
+def analyze_priority(issue: Issue, category: str, duplicate_analysis: dict[str, object], completeness: dict[str, object], security: dict[str, object], release: dict[str, object], comment_count: int = 0) -> dict[str, object]:
+    contributions: list[tuple[str, float]] = [("BASELINE", 0.2)]
+    if category == "DOCUMENTATION":
+        contributions.append(("LOW_IMPACT_DOCUMENTATION", -0.08))
+    if category in {"BUG", "PERFORMANCE"}:
+        contributions.append(("USER_IMPACT", 0.18))
+    if security["security_state"] == "HIGH_SECURITY_SIGNAL":
+        contributions.append(("SECURITY_RISK", 0.45))
+    elif security["security_state"] == "POSSIBLE_SECURITY_SENSITIVE":
+        contributions.append(("POSSIBLE_SECURITY_RISK", 0.25))
+    if duplicate_analysis["duplicate_state"] in {"POSSIBLE_DUPLICATE", "VERY_LIKELY_DUPLICATE"}:
+        contributions.append(("MULTIPLE_RELATED_REPORTS", 0.12))
+    if release["regression_state"] != "NO_RELEASE_CORRELATION":
+        contributions.append(("POSSIBLE_RELEASE_REGRESSION", 0.14))
+    if any(PRIORITY_LABEL.search(label) for label in issue.labels or []):
+        contributions.append(("REPOSITORY_HIGH_PRIORITY_LABEL", 0.28))
+    if comment_count >= 5:
+        contributions.append(("ACTIVE_DISCUSSION", 0.08))
+    if int(completeness["completeness_score"]) < 35:
+        contributions.append(("INCOMPLETE_REPORT", -0.08))
+    score = max(0.0, min(sum(value for _, value in contributions), 1.0))
+    if score >= settings.critical_priority_score_threshold:
+        priority = "CRITICAL"
+    elif score >= settings.high_priority_score_threshold:
+        priority = "HIGH"
+    else:
+        priority = "MEDIUM" if score >= 0.35 else "LOW"
+    signals = [name for name, _ in contributions if name != "BASELINE"]
+    return {
+        "priority": priority,
+        "level": priority,
+        "confidence": 0.75 if len(signals) >= 2 else 0.6 if signals else 0.4,
+        "priority_score": round(score, 4),
+        "signals": signals,
+        "contributions": [{"signal": name, "weight": value} for name, value in contributions],
+        "explanation": "Priority adds up fixed weights for the signals listed. Urgent wording alone has no effect.",
+    }
+
+
+def advanced_escalation(duplicate: dict[str, object], completeness: dict[str, object], security: dict[str, object], release: dict[str, object], priority: dict[str, object]) -> dict[str, object]:
+    def result(decision: str, confidence: float, codes: list[str], action: str) -> dict[str, object]:
+        return {"decision": decision, "confidence": confidence, "reason_codes": codes, "recommended_action": action}
+
+    if security["security_state"] == "HIGH_SECURITY_SIGNAL":
+        return result("URGENT_REVIEW", 0.8, ["HIGH_SECURITY_SIGNAL"], str(security["recommended_handling"]))
+    if int(completeness["completeness_score"]) < 35:
+        return result("NEEDS_INFORMATION", 0.75, ["INSUFFICIENT_INFORMATION"], "Ask the reporter for the missing details before spending time on a diagnosis.")
+    if duplicate["duplicate_state"] == "VERY_LIKELY_DUPLICATE":
+        return result("POSSIBLE_DUPLICATE", 0.75, ["VERY_LIKELY_DUPLICATE"], "Compare this with the closest similar issue before working on it separately.")
+    if duplicate["duplicate_state"] == "POSSIBLE_DUPLICATE":
+        return result("POSSIBLE_DUPLICATE", 0.6, ["POSSIBLE_DUPLICATE"], "Check the similar reports before triaging this one on its own.")
+    if priority["priority"] in {"HIGH", "CRITICAL"} or release["regression_state"] != "NO_RELEASE_CORRELATION":
+        return result("MAINTAINER_REVIEW", 0.65, ["HIGH_PRIORITY_OR_REGRESSION"], "Have a maintainer look at this with the linked evidence.")
+    return result("NORMAL_QUEUE", 0.6, [], "Keep this in the normal triage queue.")

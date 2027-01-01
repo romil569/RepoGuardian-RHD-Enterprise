@@ -1,0 +1,8 @@
+import { createRequire } from "node:module"; import path from "node:path"; import { writeFileSync } from "node:fs";
+const mode=process.argv[2]; const { chromium }=createRequire(path.resolve("fresh/frontend/x.js"))("@playwright/test");
+const b=await chromium.launch({channel:"chrome",headless:true}), ctx=await b.newContext({viewport:{width:1366,height:768}}), rows=[],calls=[];
+for(const visit of [1,2]) for(const u of ["/","/issues","/fixes"]){const p=await ctx.newPage();const t0=Date.now();let last=0;const st=new Map();
+ p.on("request",q=>{if(q.url().includes(":8000/api"))st.set(q,Date.now())});p.on("requestfinished",q=>{if(st.has(q)&&q.method()!=="OPTIONS"){last=Date.now()-t0;calls.push({visit,page:u,api:new URL(q.url()).pathname+new URL(q.url()).search,ms:Date.now()-st.get(q)})}});
+ const e={mode,visit,page:u};try{await p.goto("http://127.0.0.1:3000"+u,{waitUntil:"commit"});e.html=Date.now()-t0;await p.locator("h1").first().waitFor({timeout:30000});e.heading=Date.now()-t0;await p.waitForLoadState("networkidle",{timeout:15000}).catch(()=>{e.noIdle=true});e.lastApi=last;e.fcp=Math.round(await p.evaluate(()=>performance.getEntriesByName("first-contentful-paint")[0]?.startTime??-1));e.h1=(await p.locator("h1").first().innerText()).slice(0,60);await p.screenshot({path:`speed/page-${mode}-${visit}-${u.slice(1)||"home"}.png`})}catch(x){e.error=String(x).slice(0,200)}
+ rows.push(e);console.log(JSON.stringify(e));await p.close()}
+calls.sort((a,b)=>b.ms-a.ms);console.log("slowest API calls");for(const c of calls.slice(0,12))console.log(c.ms+"ms",c.visit,c.page,c.api);writeFileSync(`speed/pages-${mode}.json`,JSON.stringify({rows,calls},null,1));await b.close();
