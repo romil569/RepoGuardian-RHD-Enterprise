@@ -1,6 +1,6 @@
 # RepoGuardian: GitHub Repository Health Investigation
 
-Give your AI coding agent a GitHub repository. Get back a health report in which every claim links to the issue, pull request, release or file behind it.
+Give your AI coding agent a GitHub repository. Get back a health report with links to the issues, pull requests, releases and files behind it.
 
 Four small Python scripts collect the evidence, apply fixed rules, draft the report and check its citations. Your agent reads the evidence and writes the judgement. The skill is read-only and never changes anything on GitHub.
 
